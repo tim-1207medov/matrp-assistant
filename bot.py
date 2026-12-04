@@ -689,7 +689,7 @@ def extract_clauses(text, nums, arts):
                 chapter.append((hdr, s.rstrip("."), body))
             if chapter:
                 parts = []
-                dotted = [c for c in chapter if "." in c[1]]
+                dotted = [c for c in chapter if re.match(r"^\d+\.\d+", c[1])]
                 if dotted:
                     chapter = dotted
                 if chapter[0][0]:
