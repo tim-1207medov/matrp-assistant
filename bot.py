@@ -130,6 +130,8 @@ SYNONYMS = {
     "повыситься": "повышение ранг",
     "вступить": "вступить фракция организация полиция армия больница",
     "вступление": "вступление фракция организация",
+    "ук": "ук уголовный кодекс",
+    "коап": "коап административный кодекс",
 }
 
 STOPWORDS = {
@@ -143,6 +145,8 @@ STOPWORDS = {
     "сколько", "стоит", "стоить", "такое", "такой", "такая", "таков",
     "означает", "значит", "объясни", "объясните", "подскажи", "подскажите",
     "скажите", "интересует", "кто", "нужно", "надо", "цена",
+    "пункт", "пунктов", "пункте", "пункты", "статья", "статьи", "статье",
+    "статье", "статью", "статье",
 }
 
 # ---------------- ГЛОССАРИЙ RP-ТЕРМИНОВ ----------------
@@ -607,6 +611,7 @@ def menu_btn():
 
 
 ROUTES = [
+    (re.compile(r"\bук\b|\bкоап\b|\bфп\b|уголов|административн"), "ук рф, коап, фп"),
     (re.compile(r"жалоб.*администрац|администрац.*жалоб|жалоб.{0,15}админ|на админ"), "жалобы на администрацию"),
     (re.compile(r"вступ.{0,20}(полиц|фрак|армия|больниц|правительств|опг|банд|сгб|мчс|гтрк)"), "вступление во фракцию"),
     (re.compile(r"жалоб.*лидер|лидер.*жалоб"), "жалобы на лидеров"),
@@ -624,6 +629,58 @@ def route_doc(q):
                 if title_part in d["title"].lower():
                     return di
     return None
+
+
+CLAUSE_HEAD = re.compile(r"^\d+(?:\.\d+)+\.?$")
+RULE_HEAD = re.compile(r"^\d+(?:\.\d+)*\.?\s")
+ARTICLE_HEAD = re.compile(r"^Статья\s+\d+", re.I)
+
+
+def parse_refs(q):
+    """Номера пунктов («1.2», «пункт 3.7») и статей («статья 2») из запроса."""
+    q = re.sub(r"(\d),(\d)", r"\1.\2", q)
+    nums = re.findall(r"\b\d+(?:\.\d+)+\b", q)
+    arts = re.findall(r"\b(?:ст|статья|статьи)\s*\.?\s*(\d+)\b", q, re.I)
+    return sorted(set(nums), key=lambda x: (-len(x), x)), sorted({int(a) for a in arts})
+
+
+def extract_clauses(text, nums, arts):
+    """Ищет в тексте статьи конкретные пункты (1.2) и статьи («Статья 2»)."""
+    lines = text.split("\n")
+    out = []
+    for num in nums:
+        head = num + "."
+        for i, ln in enumerate(lines):
+            s = ln.strip()
+            if not s.startswith(head):
+                continue
+            block = [ln]
+            j = i + 1
+            while j < len(lines):
+                s2 = lines[j].strip()
+                if s2 and (CLAUSE_HEAD.match(s2) or RULE_HEAD.match(s2) or ARTICLE_HEAD.match(s2)):
+                    break
+                block.append(lines[j])
+                j += 1
+            body = " ".join(x.strip() for x in block).strip()
+            if body.startswith(head):
+                body = body[len(head):].strip()
+            out.append(("пункт", num, body))
+            break
+    for an in arts:
+        for i, ln in enumerate(lines):
+            if re.match(rf"^Статья\s+{an}\b", ln.strip(), re.I):
+                block = [ln]
+                j = i + 1
+                while j < len(lines):
+                    if ARTICLE_HEAD.match(lines[j].strip()):
+                        break
+                    block.append(lines[j])
+                    j += 1
+                body = "\n".join(x.strip() for x in block).strip()
+                out.append(("статья", str(an), body[:1600]))
+                break
+    return out
 
 
 def answer_for(q):
@@ -649,7 +706,53 @@ def answer_for(q):
         lines.append(f"Источник: {KB.docs[GLOSSARY_DOC_INDEX]['url']}")
         return "\n".join(lines), None
 
-    # 2) маршрутизация жалоб
+    # 2) запрос с номером пункта/статьи («УК пункт 1.2», «статья 3»)
+    nums, arts = parse_refs(q)
+    if nums or arts:
+        cands = []
+        ri = route_doc(q)
+        if ri is not None:
+            cands.append(KB.docs[ri])
+        for r0 in KB.search(q, top_k=4):
+            d0 = KB.docs[r0["chunk"]["doc_index"]]
+            if d0 not in cands:
+                cands.append(d0)
+        if not cands:
+            # номер без темы — пробуем УК, потом уставы; иначе просим уточнить
+            cands = [d for d in KB.docs if "УК РФ" in d["title"]]
+        for d0 in cands[:4]:
+            found = extract_clauses(d0["text"], nums, arts)
+            if not found:
+                continue
+            lines = [f"📖 {d0['title']}", ""]
+            for kind, num, body in found[:3]:
+                lines.append(f"{'Статья ' + num if kind == 'статья' else 'Пункт ' + num}: {body}")
+            lines += ["", f"Источник: {d0['url']}",
+                      "Нужен соседний пункт — напиши его номер, например «УК 1.3»."]
+            return "\n".join(lines), menu_btn()
+        # не нашлось в кандидатах — ищем по всей базе
+        hits = []
+        for d0 in KB.docs:
+            for kind, num, body in extract_clauses(d0["text"], nums, arts):
+                hits.append((d0, kind, num, body))
+        uniq = []
+        for d0, kind, num, body in hits:
+            if all(u[3] != body for u in uniq):
+                uniq.append((d0, kind, num, body))
+        if len(uniq) == 1:
+            d0, kind, num, body = uniq[0]
+            label = f"Статья {num}" if kind == "статья" else f"Пункт {num}"
+            return (f"📖 {d0['title']}\n\n{label}: {body}\n\n"
+                    f"Источник: {d0['url']}"), menu_btn()
+        if len(uniq) > 1:
+            where = "; ".join(d0["title"] for d0, *_ in uniq[:3])
+            return (f"Пункт {', '.join(nums) if nums else '—'} есть в нескольких документах: "
+                    f"{where}. Уточни, какой документ нужен — например «Общие правила {nums[0] if nums else ''}»."), menu_btn()
+        if arts:
+            return ("Уточни, из какого документа статья — например "
+                    "«УК статья 3» или «Устав полиции статья 5»."), menu_btn()
+
+    # 3) маршрутизация жалоб
     ri = route_doc(q)
     if ri is not None:
         d = KB.docs[ri]
@@ -659,7 +762,7 @@ def answer_for(q):
         kb_btn = menu_btn()
         return f"📩 {d['title']}\n\n{body}\n\nИсточник: {d['url']}", kb_btn
 
-    # 3) поиск по базе
+    # 4) поиск по базе
     results = KB.search(q)
     if not results:
         return None, None
