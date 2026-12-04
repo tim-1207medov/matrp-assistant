@@ -61,6 +61,10 @@ EXTRA_CATEGORIES = [
     ("public_places", "🏙 Общественные места"),
     ("sto", "🔧 СТО"),
     ("donations", "💎 Донат"),
+    ("for_newbies", "🌱 Для новичков"),
+    ("ready_info", "ℹ️ Готовая информация"),
+    ("org_guides", "🧩 Механика организаций"),
+    ("unofficial_orgs", "🎭 Неофициальные организации"),
     ("character_appearance", "✂️ Внешность персонажа"),
     ("music", "🎧 Музыка"),
 ]
@@ -89,7 +93,7 @@ SYNONYMS = {
     "вирты": "вирт вирты игровая валюта деньги",
     "вирт": "вирт вирты игровая валюта",
     "лидерка": "лидер",
-    "опг": "опг криминальная организация банда гетто",
+    "опг": "опг криминал банда гетто",
     "гетто": "гетто опг территория",
     "перевод": "перевод переход",
     "жалоба": "жалоба обжалование",
@@ -160,6 +164,16 @@ SYNONYMS.update({
     "хелпер": "хелпер стажер администрация",
     "хелперы": "хелпер стажер администрация",
     "стажер": "стажер хелпер администрация",
+    "навигатор": "навигатор навигацион gps карта",
+    "облик": "облик скин внешность",
+    "скин": "скин облик внешность",
+    "чертеж": "чертеж износ транспорт ремонт",
+    "аукцион": "аукцион торги ставка",
+    "мороз": "мороз заморозка опг приостановка",
+    "вербовка": "вербовка собеседование набор",
+    "овераунд": "овераунд овераунд",
+    "игре": "игре игра игровые игров",
+    "термин": "термин терминология глоссарий словарь",
 })
 
 STOPWORDS = {
@@ -421,14 +435,14 @@ class KnowledgeBase:
                 continue
             matched = [t for t in uniq if token_in(t, c["tokset"])]
             title_tokens = set(tokenize(c["title"]))
-            title_overlap = sum(1 for t in uniq if token_in(t, title_tokens)) / max(len(uniq), 1)
+            title_overlap = sum(1 for t in orig_tokens if token_in(t, title_tokens)) / max(len(orig_tokens), 1)
             if not matched and title_overlap < 0.34:
                 continue
             matched_own = [t for t in matched if t in orig_tokens]
             matched_syn = [t for t in matched if t not in orig_tokens]
             strong = [t for t in matched_own if len(t) >= 4 or t in ABBR_TOKENS]
             if not strong and title_overlap >= 0.34:
-                strong = ["", "", "", "", "", "", "", ""]
+                strong = ["", "", "", ""]
             w_own = sum(min(self.idf.get(t, 1.0), 9.0) for t in strong)
             w_syn = 0.45 * sum(min(self.idf.get(t, 1.0), 9.0)
                                for t in matched_syn if len(t) >= 4 or t in ABBR_TOKENS)
@@ -458,6 +472,16 @@ class KnowledgeBase:
             if title_tokens and len(title_tokens) >= 1 and \
                     sum(1 for t in title_tokens if token_in(t, set(uniq))) / len(title_tokens) >= 0.8:
                 score += 10
+            # название начинается с искомого концепта («Клубы: …», «Зелёные зоны …»)
+            _skip_pref = ("информа", "важно", "открыто", "закрыто", "матрешк", "rp")
+            first_tok = None
+            for _t in tokenize(c["title"]):
+                if any(_t.startswith(p) or p.startswith(_t) for p in _skip_pref):
+                    continue
+                first_tok = _t
+                break
+            if first_tok and any(token_in(t, {first_tok}) for t in uniq):
+                score += 3
             # совпадение с названием статьи — взвешенный редкостью слов бонус
             if title_overlap >= 0.5:
                 score += 1.2 * sum(min(self.idf.get(t, 1.0), 9.0)
@@ -468,6 +492,9 @@ class KnowledgeBase:
             cover = (len(matched_own) + len(matched_syn)) / max(len(uniq), 1)
             score *= 0.6 + 0.4 * cover
             score /= 1.0 + len(c["text"]) / 3000.0
+            if os.environ.get("KB_DEBUG"):
+                print(f"  DBG {score:7.2f} | {c['title'][:38]:40s} | own={w_own:.1f} syn={w_syn:.1f} "
+                      f"cov={cover:.2f} to={title_overlap:.2f} first={first_tok} len={len(c['text'])}")
             scored.append((score, c))
         scored.sort(key=lambda x: -x[0])
         results = []
@@ -708,7 +735,7 @@ ORG_DOCS = [
     (re.compile(r"оффник\w*", re.I), "Оффники"),
     (re.compile(r"кавказ\w*", re.I), "Кавказское"),
     (re.compile(r"тамбов\w*", re.I), "Тамбовское"),
-    (re.compile(r"арм\w*|воинск|военн|боец|бойца|войск", re.I), "Армия"),
+    (re.compile(r"арм\w*|воинск", re.I), "Армия"),
     (re.compile(r"мчс|спасател|пожарн|тушени|тушит|пожаров", re.I), "МЧС"),
     (re.compile(r"полиц|\bпд\b", re.I), "Полиция"),
     (re.compile(r"больниц|медиц|медик|врач|фельдшер|парамедик|интерн", re.I), "Больница"),
@@ -894,7 +921,10 @@ def nav_answer(q):
     ql = q.replace(ZWSP, "")
     if not NAV_Q_RE.search(ql):
         return None
-    doc = next((d for d in KB.docs if re.search(r"мини-карта|GPS", d["title"], re.I)), None)
+    doc = next((d for d in KB.docs
+                if re.search(r"система навигации", d["title"], re.I)), None) \
+        or next((d for d in KB.docs
+                 if re.search(r"мини-карта|GPS", d["title"], re.I)), None)
     if not doc:
         return None
     lines = doc["text"].split("\n")
@@ -1175,13 +1205,24 @@ def answer_for(q):
 
     # 4) поиск по базе — с приоритетом организации, если она упомянута
     org = detect_org(q)
+    if org and DEFINITION_RE.search(q):
+        # «что такое мороз у ОПГ» — про мороз, а не про лестницу ОПГ
+        core = [t for t in tokenize(q) if len(t) >= 4 and t not in
+                ("криминал", "банда", "гетто", "нелега", "организ")]
+        if core:
+            org = None
     org_titles = [org]
     if org and org != "нелегальных структур" and any(
             k in org.lower() for k in ("оффник", "кавказ", "тамбов")):
         org_titles.append("нелегальных структур")
-    results = KB.search(q, org_titles=org_titles) if org else KB.search(q)
+    # «что такое мороз у ОПГ», «что такое ПТС в полиции» — ищем суть без уточнения
+    q_eff = re.sub(
+        r"\s+(?:у|в)\s+(?:опг|армии|полиции|мчс|сгб|гтрк|правительстве|больнице|"
+        r"оффники|кавказск\w*|тамбовс?к\w*|нелегальн\w*|организации)\b\s*$",
+        "", q, flags=re.I)
+    results = KB.search(q_eff, org_titles=org_titles) if org else KB.search(q_eff)
     if org and not results:
-        results = KB.search(q)
+        results = KB.search(q_eff)
     if not results:
         sug = suggest_by_title(q)
         if sug:
@@ -1217,7 +1258,7 @@ def answer_for(q):
                  f"Источник: {c['url']}"]
     else:
         snippet = render_chunk_lines(c, limit=450, skip_intro=True) \
-            if org else relevant_extract(c["text"], query_tokens(q), limit=450)
+            if org else relevant_extract(c["text"], query_tokens(q_eff), limit=450)
         snippet = snippet or trim(c["text"], 450)
         lines = [f"🔹 {c['category_title']} — {c['title']}",
                  snippet,
