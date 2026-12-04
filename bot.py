@@ -365,7 +365,7 @@ class KnowledgeBase:
             })
         return out
 
-    def search(self, query, top_k=5):
+    def search(self, query, top_k=5, org_titles=None):
         qt = query_tokens(query)
         if not qt:
             return []
@@ -374,6 +374,9 @@ class KnowledgeBase:
             len(uniq) == 1 and (len(uniq[0]) <= 3 or uniq[0] in ABBR_TOKENS))
         scored = []
         for c in self.chunks:
+            # если в вопросе упомянута организация — берём только её статьи
+            if org_titles and not any(t in c["title"] for t in org_titles):
+                continue
             matched = [t for t in uniq if token_in(t, c["tokset"])]
             if not matched:
                 continue
@@ -435,15 +438,19 @@ GLOSSARY_DOC_INDEX = next((i for i, d in enumerate(KB.docs)
 SENT_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
 
 
-def relevant_extract(text, qt, limit=450):
+def relevant_extract(text, qt, limit=450, boost=None):
     """Возвращает предложения фрагмента, в которых встречаются слова запроса."""
     qset = set(qt)
+    boost = boost or set()
     sents = [(i, s.strip()) for i, s in enumerate(SENT_SPLIT.split(text)) if s.strip()]
     hits = []
     for i, s in sents:
         st = set(tokenize(s))
         sc = sum(2 if t in st and (len(t) >= 4 or t in ABBR_TOKENS) else 1
                  for t in qset if token_in(t, st))
+        for b in boost:
+            if token_in(b, st):
+                sc += 4
         if sc:
             hits.append((i, sc, s))
     if not hits:
@@ -628,6 +635,81 @@ def route_doc(q):
             for di, d in enumerate(KB.docs):
                 if title_part in d["title"].lower():
                     return di
+    return None
+
+
+# --- Разделение статей «Система повышения» по организациям ---
+# Если в вопросе упомянута организация, поиск ведётся только по её статьям —
+# так требования одной организации не смешиваются с требованиями другой.
+
+ORG_DOCS = [
+    (re.compile(r"арм\w*|воинск|военн|боец|бойца|войск", re.I), "Армия"),
+    (re.compile(r"мчс|спасател|пожарн|тушени|тушит|пожаров", re.I), "МЧС"),
+    (re.compile(r"полиц|\bпд\b", re.I), "Полиция"),
+    (re.compile(r"больниц|медиц|медик|врач|фельдшер|парамедик|интерн", re.I), "Больница"),
+    (re.compile(r"гтрк|журнал|телевиден|корреспондент|радиостанц|\bтемп\b", re.I), "ГТРК"),
+    (re.compile(r"правительств|мэри|мэр[аеуи]|\bмэр\b|губернатор", re.I), "Правительство"),
+    (re.compile(r"нелегаль|опг|банд|гетто|вор\s+в\s+законе|масть|пацан|шнырь|фраер|барыга|братк", re.I), "нелегальных структур"),
+]
+
+
+def detect_org(q):
+    """Определяет организацию из вопроса (для статей «Система повышения» и подобных)."""
+    ql = normalize(q)
+    for pat, key in ORG_DOCS:
+        if pat.search(ql):
+            return key
+    return None
+
+
+RANK_WORDS = {
+    "рядовой", "ефрейтор", "сержант", "старшина", "прапорщик",
+    "лейтенант", "капитан", "майор", "подполковник", "полковник", "генерал",
+    "интерн", "парамедик", "фельдшер", "врач", "хирург",
+    "пацан", "шнырь", "фраер", "барыга", "блатной", "свояк", "братан", "браток",
+    "смотрящий", "вор",
+    "практикант", "фотограф", "журналист", "корреспондент",
+    "водитель", "охранник", "секретарь", "начальник", "курсант", "рекрут",
+}
+
+
+def rank_boost_tokens(q):
+    """Токены запроса, соответствующие званиям/должностям — их повышаем в весе."""
+    out = set()
+    for t in query_tokens(q):
+        if len(t) < 4:
+            continue
+        for r in RANK_WORDS:
+            if t.startswith(r[:5]) or r.startswith(t[:5]):
+                out.add(t)
+                break
+    return out
+
+
+HDR_RANK_RE = re.compile(r"[(\[]\s*\d+\s*[)\]]")
+
+
+def w_hit(word, s):
+    """Совпадение слова без учёта склонения (рядового ~ Рядовой, шныря ~ Шнырь)."""
+    s = s.lower().replace("ё", "е")
+    w = word.lower().replace("ё", "е")
+    for cand in (w, w[:-1], w[:-2]):
+        if len(cand) >= 4 and cand in s:
+            return True
+    return False
+
+
+def extract_rank_block(text, rank_a, rank_b):
+    """Вырезает из статьи блок «Звание A ➔ Звание B» с требованиями."""
+    lines = [ln.strip() for ln in text.split("\n") if ln.strip()]
+    for i, ln in enumerate(lines):
+        if HDR_RANK_RE.search(ln) and w_hit(rank_a, ln) and w_hit(rank_b, ln):
+            block = [ln]
+            for j in range(i + 1, len(lines)):
+                if HDR_RANK_RE.search(lines[j]):
+                    break
+                block.append(lines[j])
+            return "\n".join(block)
     return None
 
 
@@ -867,22 +949,54 @@ def answer_for(q):
         kb_btn = menu_btn()
         return f"📩 {d['title']}\n\n{body}\n\nИсточник: {d['url']}", kb_btn
 
-    # 4) поиск по базе
-    results = KB.search(q)
+    # 4) поиск по базе — с приоритетом организации, если она упомянута
+    org = detect_org(q)
+    results = KB.search(q, org_titles=[org]) if org else KB.search(q)
+    if org and not results:
+        results = KB.search(q)
     if not results:
         return None, None
     best = results[0]["score"]
     c = results[0]["chunk"]
-    snippet = relevant_extract(c["text"], query_tokens(q), limit=450) or trim(c["text"], 450)
-    lines = [f"🔹 {c['category_title']} — {c['title']}",
-             snippet,
-             f"Источник: {c['url']}"]
-    extra = [r for r in results[1:]
-             if r["score"] >= best * 0.45 and r["chunk"]["title"] != c["title"]][:2]
+    boost = rank_boost_tokens(q)
+    rmatch = re.search(r"\bс\s+([а-яё]+)\s+на\s+([а-яё]+)", q, re.I)
+    rank_block_txt = None
+    if org and rmatch:
+        rank_block_txt = extract_rank_block(KB.docs[c["doc_index"]]["text"],
+                                            rmatch.group(1), rmatch.group(2))
+    if rank_block_txt:
+        lines = [f"🔹 {c['category_title']} — {c['title']}",
+                 f"Повышение «{rmatch.group(1)} → {rmatch.group(2)}»:",
+                 rank_block_txt,
+                 f"Источник: {c['url']}"]
+    else:
+        snippet = relevant_extract(c["text"], query_tokens(q), limit=450, boost=boost) \
+            or trim(c["text"], 450)
+        lines = [f"🔹 {c['category_title']} — {c['title']}",
+                 snippet,
+                 f"Источник: {c['url']}"]
     kb_btn = menu_btn()
-    for r in extra:
-        rc = r["chunk"]
-        kb_btn.add(types.InlineKeyboardButton("→ " + clip(rc["title"], 40), callback_data=f"art:{rc['doc_index']}"))
+    if org:
+        # вопрос про конкретную организацию: добавляем продолжение её системы повышения
+        same_doc = [r for r in results[1:] if r["chunk"]["doc_index"] == c["doc_index"]]
+        if same_doc and not rank_block_txt:
+            c2 = same_doc[0]["chunk"]
+            part2 = relevant_extract(c2["text"], query_tokens(q), limit=550, boost=boost) \
+                or trim(c2["text"], 550)
+            if part2 and part2 not in snippet:
+                lines.append("")
+                lines.append(f"🔹 {c2['title']} (продолжение)")
+                lines.append(part2)
+                lines.append(f"Источник: {c2['url']}")
+        kb_btn.add(types.InlineKeyboardButton("📖 Открыть статью целиком",
+                                              callback_data=f"art:{c['doc_index']}"))
+    else:
+        extra = [r for r in results[1:]
+                 if r["score"] >= best * 0.45 and r["chunk"]["title"] != c["title"]][:2]
+        for r in extra:
+            rc = r["chunk"]
+            kb_btn.add(types.InlineKeyboardButton("→ " + clip(rc["title"], 40),
+                                                  callback_data=f"art:{rc['doc_index']}"))
     return "\n\n".join(lines), kb_btn
 
 
