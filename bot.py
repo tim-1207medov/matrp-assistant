@@ -343,14 +343,14 @@ class KnowledgeBase:
         chunks, buf = [], []
         for line in raw_lines:
             if buf and len(" ".join(buf)) > 480 and numbered.match(line):
-                chunks.append(" ".join(buf))
+                chunks.append((" ".join(buf), list(buf)))
                 buf = [line]
             else:
                 buf.append(line)
         if buf:
-            chunks.append(" ".join(buf))
+            chunks.append((" ".join(buf), list(buf)))
         out = []
-        for ch in chunks:
+        for ch, ch_lines in chunks:
             if len(ch) < 25:
                 continue
             out.append({
@@ -360,6 +360,7 @@ class KnowledgeBase:
                 "title": doc["title"],
                 "url": doc["url"],
                 "text": ch,
+                "lines": ch_lines,
                 "tokens": tokenize(ch),
                 "tokset": set(tokenize(ch)),
             })
@@ -713,6 +714,96 @@ def extract_rank_block(text, rank_a, rank_b):
     return None
 
 
+BULLET_RE = re.compile(r"^(?:▹|•|·|▪|⦿|✦|[-\u2013\u2014*])\s*")
+ZWSP = "\u200b"
+
+
+def format_rank_lines(lines, limit=800):
+    """Форматирует строки статьи: каждый пункт — отдельной строкой, с маркером."""
+    out, used = [], 0
+    for ln in lines:
+        ln = ln.strip().replace(ZWSP, "").strip()
+        if not ln:
+            continue
+        if HDR_RANK_RE.search(ln) and out:
+            out.append("")
+        if BULLET_RE.match(ln):
+            ln = "• " + BULLET_RE.sub("", ln)
+        if out and used + len(ln) > limit:
+            out.append("…")
+            break
+        out.append(ln)
+        used += len(ln)
+    return "\n".join(out)
+
+
+def render_chunk_lines(c, limit=650, skip_intro=False):
+    """Пункты фрагмента отдельными строками (вместо слипшегося текста)."""
+    lines = list(c.get("lines") or [])
+    if not lines:
+        return trim(c["text"], limit)
+    if skip_intro:
+        for i, ln in enumerate(lines):
+            if HDR_RANK_RE.search(ln.replace(ZWSP, "")):
+                lines = lines[i:]
+                break
+    return format_rank_lines(lines, limit)
+
+
+# --- Ответ списком организаций на вопросы «какие существуют … организации» ---
+LIST_Q_RE = re.compile(r"\bкакие\b|\bсписок\b|\bперечисли\b|\bкакие\s+есть\b", re.I)
+EMOJI_RE = re.compile(r"[\U0001F000-\U0001FAFF\u2190-\u21FF\u2600-\u27BF\uFE0F]")
+
+
+def org_name_of(title):
+    """Название организации из заголовка статьи: «Правительство — …» → «Правительство»."""
+    name = title.split(" — ")[0].split(" - ")[0].split(" // ")[0]
+    name = re.sub(r"^\s*(?:ИНФОРМАЦИЯ|ВАЖНО|ОТКРЫТО|ЗАКРЫТО)\s+", "", name, flags=re.I)
+    name = EMOJI_RE.sub("", name.replace(ZWSP, ""))
+    return re.sub(r"\s+", " ", name).strip()
+
+
+def collect_org_names(pred):
+    """Названия организаций в порядке следования статей, без дубликатов."""
+    seen, out = set(), []
+    for d in KB.docs:
+        if d.get("category") == "server1_orgs" and pred(d["title"]):
+            n = org_name_of(d["title"])
+            key = re.sub(r"[«»\"'“”]", "", n.lower())
+            if n and key not in seen:
+                seen.add(key)
+                out.append(n)
+    return out
+
+
+def org_list_answer(q):
+    """Собирает список организаций по вопросу «какие существуют … организации»."""
+    ql = q.lower().replace(ZWSP, "")
+    if not (LIST_Q_RE.search(ql) and re.search(r"организац", ql)):
+        return None
+    gov = re.search(r"государственн|\bгос\b|\bгос\.", ql)
+    ill = re.search(r"нелегаль|\bопг\b|криминал|бандит|\bбанд\b", ql)
+    if not (gov or ill):
+        gov = ill = True
+    sections = []
+    if gov:
+        names = collect_org_names(
+            lambda t: not re.search(r"\bОПГ\b|Система повышения", t, re.I))
+        if names:
+            sections.append("🏛 Государственные организации:\n" +
+                            "\n".join("• " + n for n in names))
+    if ill:
+        names = collect_org_names(lambda t: re.search(r"\bОПГ\b", t, re.I))
+        if names:
+            sections.append("🕶 Нелегальные организации:\n" +
+                            "\n".join("• " + n for n in names))
+    if not sections:
+        return None
+    tail_txt = ("Подробности по любой из них: спросите про организацию по имени — "
+                "например, «что такое ОПГ Оффники» или «система повышения в МЧС».")
+    return "\n\n".join(sections) + "\n\n" + tail_txt
+
+
 CLAUSE_HEAD = re.compile(r"^\d+(?:\.\d+)+\.?$")
 RULE_HEAD = re.compile(r"^\d+(?:\.\d+)*\.?\s")
 ARTICLE_HEAD = re.compile(r"^Статья\s+\d+", re.I)
@@ -958,20 +1049,25 @@ def answer_for(q):
         return None, None
     best = results[0]["score"]
     c = results[0]["chunk"]
-    boost = rank_boost_tokens(q)
+    # вопрос «какие существуют … организации» — отвечаем собранным из базы списком
+    lst = org_list_answer(q)
+    if lst:
+        return lst, menu_btn()
     rmatch = re.search(r"\bс\s+([а-яё]+)\s+на\s+([а-яё]+)", q, re.I)
     rank_block_txt = None
     if org and rmatch:
         rank_block_txt = extract_rank_block(KB.docs[c["doc_index"]]["text"],
                                             rmatch.group(1), rmatch.group(2))
     if rank_block_txt:
+        body = format_rank_lines(rank_block_txt.split("\n"))
         lines = [f"🔹 {c['category_title']} — {c['title']}",
                  f"Повышение «{rmatch.group(1)} → {rmatch.group(2)}»:",
-                 rank_block_txt,
+                 body,
                  f"Источник: {c['url']}"]
     else:
-        snippet = relevant_extract(c["text"], query_tokens(q), limit=450, boost=boost) \
-            or trim(c["text"], 450)
+        snippet = render_chunk_lines(c, limit=450, skip_intro=True) \
+            if org else relevant_extract(c["text"], query_tokens(q), limit=450)
+        snippet = snippet or trim(c["text"], 450)
         lines = [f"🔹 {c['category_title']} — {c['title']}",
                  snippet,
                  f"Источник: {c['url']}"]
@@ -981,8 +1077,7 @@ def answer_for(q):
         same_doc = [r for r in results[1:] if r["chunk"]["doc_index"] == c["doc_index"]]
         if same_doc and not rank_block_txt:
             c2 = same_doc[0]["chunk"]
-            part2 = relevant_extract(c2["text"], query_tokens(q), limit=550, boost=boost) \
-                or trim(c2["text"], 550)
+            part2 = render_chunk_lines(c2, limit=550, skip_intro=True)
             if part2 and part2 not in snippet:
                 lines.append("")
                 lines.append(f"🔹 {c2['title']} (продолжение)")
