@@ -106,6 +106,23 @@ SYNONYMS = {
     "лидера": "лидер",
     "лидере": "лидер",
     "каптся": "капт захват территория",
+    "мг": "мг метагейминг",
+    "пг": "пг пауэргейминг",
+    "тк": "тк тимкилл",
+    "рк": "рк ревенжкилл",
+    "гм": "гм годмод",
+    "оос": "оос",
+    "ик": "ик инчар",
+    "нрп": "нрп нонрп",
+    "зз": "зз зелёная зона",
+    "бх": "бх банихоп",
+    "сх": "сх спидхак",
+    "тдм": "тдм тдм",
+    "мдм": "мдм мдм",
+    "нонрп": "нонрп нрп вне роли",
+    "метагейминг": "метагейминг мг",
+    "пауэргейминг": "пауэргейминг пг",
+    "донат": "донат матрешкоины премиум магазин",
 }
 
 STOPWORDS = {
@@ -116,7 +133,101 @@ STOPWORDS = {
     "скажи", "расскажи", "ответь", "пожалуйста", "правило", "правила", "правил",
     "правилох", "матрешка", "матрёшка", "matreshka", "rp", "рп", "сервер", "сервера",
     "сервере", "бот", "помощь", "привет", "спасибо", "ли",
+    "сколько", "стоит", "стоить", "такое", "такой", "такая", "таков",
+    "означает", "значит", "объясни", "объясните", "подскажи", "подскажите",
+    "скажите", "интересует", "кто", "нужно", "надо", "цена",
 }
+
+# ---------------- ГЛОССАРИЙ RP-ТЕРМИНОВ ----------------
+# Определения взяты из официальной статьи «RP-термины, отыгровки и команды»
+# (support.matrp.ru) — бот отвечает одним внятным абзацем вместо простыни.
+
+GLOSSARY = {
+    "дм": ("DM", "Deathmatch", "Убийство без причины."),
+    "дб": ("DB", "DriveBy", "Убийство с машины (или машиной)."),
+    "ск": ("SK", "Spawn Kill", "Убийство при появлении персонажа."),
+    "тк": ("TK", "TeamKill", "Убийство своих союзников."),
+    "рп": ("RP", "RolePlay", "Игра по ролям, где каждый игрок должен соблюдать свою роль."),
+    "мг": ("MG", "MetaGaming",
+           "Использование информации, полученной вне игры (из реального мира), "
+           "в игровом процессе (например, из чатов ООС)."),
+    "гм": ("GM", "GodMode", "Неуязвимость персонажа."),
+    "пг": ("PG", "PowerGaming",
+           "Изображение себя как героя: например, когда у тебя нет оружия, но ты идёшь "
+           "на вооружённого противника, или когда пять человек нападают на одного."),
+    "рк": ("RK", "RevengeKill",
+           "Возвращение на место, где тебя убили; убийство с целью мести; "
+           "неоднократное убийство одного и того же игрока."),
+    "бх": ("BH", "BunnyHop", "Нон-РП бег с прыжками, который используется для ускорения передвижения."),
+    "зз": ("ЗЗ", "Зелёная зона",
+           "Общественные места, где запрещено совершать агрессивные действия: "
+           "например, площади у мэрии, вокзалы, больницы."),
+    "фр": ("FR", "FastReloading", "Баг с быстрой перезарядкой."),
+    "фм": ("FM", "FastMoving", "Баг с быстрым перемещением."),
+    "сх": ("SH", "SpeedHack", "Спидхак — чит на быстрое перемещение."),
+    "фф": ("FF", "FriendlyFire",
+           "Стрельба по своим союзникам без намерения разобраться, а с целью причинить минимальный урон."),
+    "цк": ("CK", "CharacterKill", "Убийство персонажа по РП — запрещено на сервере."),
+    "урп": ("URP", "UnRolePlay", "Уход от РП — действия, которые не соответствуют роли персонажа."),
+    "нрп": ("NRP", "NonRP", "Уход от РП — поведение, не соответствующее роли персонажа."),
+    "орп": ("ORP", "OffRolePlay", "Уход от РП."),
+    "тдм": ("TDM", "Team DeathMatch", "Массированное убийство на основе команд."),
+    "мдм": ("MDM", "Mass DeathMatch", "Массовое убийство без причины."),
+    "пк": ("PK", "PlayerKill", "Убийство другого игрока, соответствующее РП."),
+    "фцк": ("FCK", "Faction Character Kill", "Убийство персонажа по фракционным мотивам."),
+    "оос": ("OOC", "Out of Character",
+            "Вне роли персонажа: информация и действия, никак не касающиеся игры на RP-проекте. "
+            "OOC-чат — сообщения, напрямую не касающиеся игрового мира."),
+    "ик": ("IC", "In Character",
+           "В роли персонажа: внутриигровая информация и действия. "
+           "IC-чат — обмен внутриигровой информацией."),
+}
+
+# как полное название → аббревиатура глоссария
+FULL2ABBR = {
+    "метагейминг": "мг", "пауэргейминг": "пг", "тимкилл": "тк",
+    "deathmatch": "дм", "годмод": "гм", "ревенжкилл": "рк",
+    "нонрп": "нрп", "инчар": "ик", "банихоп": "бх", "спидхак": "сх",
+    "рольплей": "рп",
+}
+
+ABBR_TOKENS = set(GLOSSARY) | set(FULL2ABBR) | set(SYNONYMS)
+
+DEFINITION_RE = re.compile(r"что\s+так|что\s+знач|означа|расшифр|кто\s+так", re.I)
+
+
+def glossary_lookup(query):
+    """Если вопрос — про известный термин, вернуть ключ из GLOSSARY."""
+    q = query.lower().replace("ё", "е")
+    words = re.findall(r"[a-zа-я]+", q)
+    core = [w for w in words if w not in STOPWORDS and len(w) >= 2]
+    if not core:
+        return None
+    asking = bool(DEFINITION_RE.search(q))
+    if not (asking or len(core) == 1):
+        return None
+    if len(core) == 1:
+        w = core[0]
+        if w in GLOSSARY:
+            return w
+        return FULL2ABBR.get(w)
+    for w in core:
+        if w in GLOSSARY:
+            return w
+        if w in FULL2ABBR:
+            return FULL2ABBR[w]
+    return None
+
+
+def trim(text, limit=800):
+    """Обрезает текст до ~limit символов, заканчивая на границе предложения."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit]
+    ends = list(re.finditer(r"[.!?:]\s|\n", cut))
+    if ends:
+        return cut[:ends[-1].end()].rstrip()
+    return cut + "…"
 
 # Русские окончания для лёгкого стемминга
 ENDINGS = [
@@ -209,6 +320,7 @@ class KnowledgeBase:
         qt = query_tokens(query)
         if not qt:
             return []
+        is_definition_query = bool(DEFINITION_RE.search(query))
         scored = []
         for c in self.chunks:
             score = 0.0
@@ -219,6 +331,17 @@ class KnowledgeBase:
                     score += self.idf.get(t, 1.0)
             if not hit:
                 continue
+            matched = [t for t in qt if t in c["tokens"]]
+            # фрагмент релевантен, только если совпало «сильное» слово:
+            # длинный термин или известная аббревиатура, а не частица
+            if not [t for t in matched if len(t) >= 4 or t in ABBR_TOKENS]:
+                continue
+            # вопрос «что такое X» — поднимаем фрагменты с определением
+            if is_definition_query:
+                for t in matched:
+                    if re.search(rf"\b{re.escape(t)}\b\s*(?:\(|—|–|-|это)", c["text"], re.I):
+                        score *= 2.2
+                        break
             cover = hit / len(qt)
             # фраза целиком — сильный бонус
             if normalize(query)[:60] in normalize(c["text"]):
@@ -254,6 +377,8 @@ class KnowledgeBase:
 
 
 KB = KnowledgeBase(DATA_FILE)
+GLOSSARY_DOC_INDEX = next((i for i, d in enumerate(KB.docs)
+                           if "термин" in d["title"].lower()), 0)
 
 # ---------------- GEMINI (опционально) ----------------
 
@@ -392,14 +517,14 @@ def format_results(results, max_results=3):
     shown_titles = set()
     for r in results:
         c = r["chunk"]
-        if r["score"] < best * 0.28:
+        if r["score"] < best * 0.45:
             continue
-        if c["title"] in shown_titles and len(blocks) >= 2:
+        if c["title"] in shown_titles and len(blocks) >= 1:
             continue
         shown_titles.add(c["title"])
         blocks.append(
             f"🔹 {c['category_title']} — {c['title']}\n"
-            f"{c['text'][:1400]}\n"
+            f"{trim(c['text'], 800)}\n"
             f"Источник: {c['url']}"
         )
         if len(blocks) >= max_results:
@@ -413,6 +538,28 @@ def format_results(results, max_results=3):
 def on_text(message):
     q = message.text.strip()
     if not q:
+        return
+    # прямое определение термина (МГ, ПГ, ООС и т. п.)
+    gkey = glossary_lookup(q)
+    if gkey:
+        ab, full, defin = GLOSSARY[gkey]
+        lines = [f"📖 {ab} ({full}) — {defin}", "",
+                 f"Источник: {KB.docs[GLOSSARY_DOC_INDEX]['url']}"]
+        try:
+            res = [r for r in KB.search(gkey)
+                   if r["chunk"]["doc_index"] != GLOSSARY_DOC_INDEX]
+            if res:
+                c = res[0]["chunk"]
+                lines += ["", "Связанное правило:",
+                          f"🔹 {c['category_title']} — {c['title']}",
+                          trim(c["text"], 600),
+                          f"Источник: {c['url']}"]
+        except Exception:
+            pass
+        kb_btn = types.InlineKeyboardMarkup()
+        kb_btn.add(types.InlineKeyboardButton("📚 Открыть меню разделов", callback_data="menu"))
+        bot.send_message(message.chat.id, "\n".join(lines), reply_markup=kb_btn,
+                         disable_web_page_preview=True)
         return
     results = KB.search(q)
 
