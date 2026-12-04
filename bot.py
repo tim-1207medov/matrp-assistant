@@ -804,6 +804,26 @@ def org_list_answer(q):
     return "\n\n".join(sections) + "\n\n" + tail_txt
 
 
+NAV_Q_RE = re.compile(r"\b(?:как\s+(?:дойти|доехать|добраться|попасть|найти)"
+                      r"|где\s+(?:находится|находятся)|куда\s+(?:идти|ехать))\b", re.I)
+
+
+def nav_answer(q):
+    """Вопросы-навигация («как дойти до шахты», «где находится банк») — ведём к GPS-навигатору."""
+    if not NAV_Q_RE.search(q.replace(ZWSP, "")):
+        return None
+    for d in KB.docs:
+        if re.search(r"мини-карта|GPS", d["title"], re.I):
+            body = format_rank_lines(d["text"].split("\n"), limit=700)
+            return ("\n".join([
+                f"📍 {d['title']}",
+                body,
+                "Конкретное место: откройте карту → иконка навигатора справа внизу → выберите локацию — на карте появится метка.",
+                f"Источник: {d['url']}",
+            ]))
+    return None
+
+
 CLAUSE_HEAD = re.compile(r"^\d+(?:\.\d+)+\.?$")
 RULE_HEAD = re.compile(r"^\d+(?:\.\d+)*\.?\s")
 ARTICLE_HEAD = re.compile(r"^Статья\s+\d+", re.I)
@@ -1053,6 +1073,9 @@ def answer_for(q):
     lst = org_list_answer(q)
     if lst:
         return lst, menu_btn()
+    nav = nav_answer(q)
+    if nav:
+        return nav, menu_btn()
     rmatch = re.search(r"\bс\s+([а-яё]+)\s+на\s+([а-яё]+)", q, re.I)
     rank_block_txt = None
     if org and rmatch:
