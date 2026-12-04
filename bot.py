@@ -13,6 +13,7 @@
 
 import json
 import os
+import math
 import re
 import time
 import urllib.request
@@ -133,6 +134,33 @@ SYNONYMS = {
     "ук": "ук уголовный кодекс",
     "коап": "коап административный кодекс",
 }
+SYNONYMS.update({
+    "оспорить": "оспорить обжалование наказание жалоба",
+    "донат": "донат матрешкоины премиум",
+    "коины": "коины матрешкоины донат",
+    "машина": "машина транспорт автомобиль",
+    "машину": "машина транспорт автомобиль",
+    "авто": "авто транспорт автомобиль",
+    "автомобиль": "автомобиль транспорт машина",
+    "купить": "купить покупка приобретение",
+    "куплю": "купить покупка приобретение",
+    "жениться": "жениться свадьба семья",
+    "свадьба": "свадьба семья женитьба",
+    "зарплата": "зарплата оплата заработок",
+    "заработок": "заработок деньги вирты работа",
+    "виртов": "вирты вирт вирты игровая валюта",
+    "скока": "сколько",
+    "када": "когда",
+    "качаться": "качаться прокачка уровень",
+    "прокачка": "прокачка уровень навык",
+    "ачивка": "ачивка достижение",
+    "мат": "мат оскорбление нецензурный",
+    "материться": "мат оскорбление нецензурный",
+    "мате": "мат оскорбление нецензурный",
+    "хелпер": "хелпер стажер администрация",
+    "хелперы": "хелпер стажер администрация",
+    "стажер": "стажер хелпер администрация",
+})
 
 STOPWORDS = {
     "какой", "какая", "какие", "как", "что", "где", "когда", "почему", "зачем",
@@ -140,6 +168,8 @@ STOPWORDS = {
     "и", "в", "на", "с", "по", "за", "от", "до", "из", "у", "о", "а", "но", "то",
     "есть", "быть", "был", "была", "будет", "хочу", "мне", "меня", "тебе", "тебя",
     "скажи", "расскажи", "ответь", "пожалуйста", "правило", "правила", "правил",
+    "купить", "куплю", "покупка", "покупке", "покупаю", "приобретение", "приобрести",
+    "продать", "продаю", "арендовать", "аренда", "заработать", "устроиться",
     "правилох", "матрешка", "матрёшка", "matreshka", "rp", "рп", "сервер", "сервера",
     "сервере", "бот", "помощь", "привет", "спасибо", "ли",
     "сколько", "стоит", "стоить", "такое", "такой", "такая", "таков",
@@ -225,6 +255,11 @@ FULL2ABBR = {
 
 ABBR_TOKENS = set(GLOSSARY) | set(FULL2ABBR) | set(SYNONYMS)
 
+PUNISH_INTENT_RE = re.compile(
+    r"что\s+будет|наказан|какое\s+наказание|штраф|\bбан\b|\bwarn\b|jail|посадят|сажают", re.I)
+MECHANIC_CATS = {"0-start-and-interaction", "game_basics", "preparing_for_the_game",
+                 "music", "character_appearance"}
+
 DEFINITION_RE = re.compile(r"что\s+так|что\s+знач|означа|расшифр|кто\s+так", re.I)
 
 
@@ -275,7 +310,7 @@ def normalize(text):
 
 def stem(word):
     for end in ENDINGS:
-        if len(word) > len(end) + 3 and word.endswith(end):
+        if len(word) > len(end) + 2 and word.endswith(end):
             return word[: -len(end)]
     return word
 
@@ -301,13 +336,18 @@ def query_tokens(raw):
 
 
 def token_in(t, tokens):
-    """Совпадение по целому слову; для длинных слов — по префиксу (жалоб~жалобы)."""
+    """Совпадение по целому слову или основе (дом~дома, жалоб~жалобы)."""
     if t in tokens:
         return True
-    if len(t) >= 5:
-        for tok in tokens:
-            if len(tok) >= 5 and (tok.startswith(t) or t.startswith(tok)):
-                return True
+    if t in ABBR_TOKENS:  # жаргонные сокращения — только точное совпадение
+        return False
+    for tok in tokens:
+        if len(t) >= 5 and len(tok) >= 5 and (tok.startswith(t) or t.startswith(tok)):
+            return True
+        if 3 <= len(t) <= 4 and len(tok) <= len(t) + 2 and tok.startswith(t):
+            return True
+        if 3 <= len(tok) <= 4 and len(t) <= len(tok) + 2 and t.startswith(tok):
+            return True
     return False
 
 
@@ -330,7 +370,7 @@ class KnowledgeBase:
             for t in set(c["tokens"]):
                 df[t] = df.get(t, 0) + 1
         n = max(1, len(self.chunks))
-        self.idf = {t: 1.0 + 2.5 * (n - cnt + 0.5) / (cnt + 0.5) for t, cnt in df.items()}
+        self.idf = {t: 1.0 + 2.0 * math.log(1.0 + (n - cnt + 0.5) / (cnt + 0.5)) for t, cnt in df.items()}
         self.by_cat = {}
         for di, d in enumerate(self.docs):
             self.by_cat.setdefault(d["category"], []).append(di)
@@ -373,18 +413,26 @@ class KnowledgeBase:
         uniq = list(dict.fromkeys(qt))
         is_def = bool(DEFINITION_RE.search(query)) or (
             len(uniq) == 1 and (len(uniq[0]) <= 3 or uniq[0] in ABBR_TOKENS))
+        orig_tokens = set(tokenize(query))
         scored = []
         for c in self.chunks:
             # если в вопросе упомянута организация — берём только её статьи
             if org_titles and not any(t in c["title"] for t in org_titles):
                 continue
             matched = [t for t in uniq if token_in(t, c["tokset"])]
-            if not matched:
+            title_tokens = set(tokenize(c["title"]))
+            title_overlap = sum(1 for t in uniq if token_in(t, title_tokens)) / max(len(uniq), 1)
+            if not matched and title_overlap < 0.34:
                 continue
-            strong = [t for t in matched if len(t) >= 4 or t in ABBR_TOKENS]
-            if not strong:
-                continue
-            score = sum(self.idf.get(t, 1.0) for t in strong)
+            matched_own = [t for t in matched if t in orig_tokens]
+            matched_syn = [t for t in matched if t not in orig_tokens]
+            strong = [t for t in matched_own if len(t) >= 4 or t in ABBR_TOKENS]
+            if not strong and title_overlap >= 0.34:
+                strong = ["", "", "", "", "", "", "", ""]
+            w_own = sum(min(self.idf.get(t, 1.0), 9.0) for t in strong)
+            w_syn = 0.45 * sum(min(self.idf.get(t, 1.0), 9.0)
+                               for t in matched_syn if len(t) >= 4 or t in ABBR_TOKENS)
+            score = w_own + w_syn
             # термин в начале блока (в заголовке пункта) — сильный сигнал
             if any(word_boundary_hit(t, c["text"][:120]) for t in strong):
                 score *= 2.0
@@ -397,16 +445,29 @@ class KnowledgeBase:
             # вопрос «что такое X» — поднимаем фрагменты из статьи с терминами
             if is_def and "термин" in c["title"].lower():
                 score *= 3.0
+            # «система повышения …» — приоритет самим статьям о повышении
+            if "систем" in uniq and "повыше" in uniq and re.search(r"повышен", c["title"], re.I):
+                score *= 3.0
             # фраза целиком — бонус
             if normalize(query)[:60] in normalize(c["text"]):
                 score *= 1.5
-            # совпадение с названием статьи — сильный сигнал
-            title_tokens = tokenize(c["title"])
-            if title_tokens and sum(1 for t in uniq if t in title_tokens) / len(uniq) > 0.34:
-                score *= 1.8
-            cover = len(matched) / len(uniq)
-            score *= 1 + 0.6 * cover
-            score /= 1.0 + len(c["text"]) / 800.0
+            # вопрос о наказании — разделы механики игры не в тему
+            if PUNISH_INTENT_RE.search(query) and c["category"] in MECHANIC_CATS:
+                score *= 0.35
+            # название статьи целиком покрывает смысл запроса («Бизнесы», «Таксист»)
+            if title_tokens and len(title_tokens) >= 1 and \
+                    sum(1 for t in title_tokens if token_in(t, set(uniq))) / len(title_tokens) >= 0.8:
+                score += 10
+            # совпадение с названием статьи — взвешенный редкостью слов бонус
+            if title_overlap >= 0.5:
+                score += 1.2 * sum(min(self.idf.get(t, 1.0), 9.0)
+                                   for t in uniq if token_in(t, title_tokens))
+            elif title_overlap >= 0.34:
+                score += max(0.7 * sum(min(self.idf.get(t, 1.0), 9.0)
+                                       for t in uniq if token_in(t, title_tokens)), 4)
+            cover = (len(matched_own) + len(matched_syn)) / max(len(uniq), 1)
+            score *= 0.6 + 0.4 * cover
+            score /= 1.0 + len(c["text"]) / 3000.0
             scored.append((score, c))
         scored.sort(key=lambda x: -x[0])
         results = []
@@ -644,6 +705,9 @@ def route_doc(q):
 # так требования одной организации не смешиваются с требованиями другой.
 
 ORG_DOCS = [
+    (re.compile(r"оффник\w*", re.I), "Оффники"),
+    (re.compile(r"кавказ\w*", re.I), "Кавказское"),
+    (re.compile(r"тамбов\w*", re.I), "Тамбовское"),
     (re.compile(r"арм\w*|воинск|военн|боец|бойца|войск", re.I), "Армия"),
     (re.compile(r"мчс|спасател|пожарн|тушени|тушит|пожаров", re.I), "МЧС"),
     (re.compile(r"полиц|\bпд\b", re.I), "Полиция"),
@@ -761,6 +825,19 @@ def org_name_of(title):
     name = re.sub(r"^\s*(?:ИНФОРМАЦИЯ|ВАЖНО|ОТКРЫТО|ЗАКРЫТО)\s+", "", name, flags=re.I)
     name = EMOJI_RE.sub("", name.replace(ZWSP, ""))
     return re.sub(r"\s+", " ", name).strip()
+
+
+def suggest_by_title(q, top=3):
+    """Разделы с наиболее похожими названиями — для честного «не нашла, но см. тут»."""
+    tokens = tokenize(q)
+    out = []
+    for di, d in enumerate(KB.docs):
+        tt = set(tokenize(d["title"]))
+        sc = sum(1 for t in tokens if token_in(t, tt))
+        if sc:
+            out.append((sc, di))
+    out.sort(key=lambda x: (-x[0], x[1]))
+    return [(KB.docs[di]["title"], di) for _s, di in out[:top]]
 
 
 def collect_org_names(pred):
@@ -1062,10 +1139,25 @@ def answer_for(q):
 
     # 4) поиск по базе — с приоритетом организации, если она упомянута
     org = detect_org(q)
-    results = KB.search(q, org_titles=[org]) if org else KB.search(q)
+    org_titles = [org]
+    if org and org != "нелегальных структур" and any(
+            k in org.lower() for k in ("оффник", "кавказ", "тамбов")):
+        org_titles.append("нелегальных структур")
+    results = KB.search(q, org_titles=org_titles) if org else KB.search(q)
     if org and not results:
         results = KB.search(q)
     if not results:
+        sug = suggest_by_title(q)
+        if sug:
+            lines = ["В правилах прямого ответа не нашла — возможно, это в одном из разделов:"]
+            btn = menu_btn()
+            for t, di in sug:
+                lines.append("• " + t)
+                btn.add(types.InlineKeyboardButton("📖 " + clip(t, 40),
+                                                   callback_data=f"art:{di}"))
+            lines.append("")
+            lines.append("Если не угадали — сформулируйте вопрос иначе, напишите /rep или на forum.matrp.ru.")
+            return "\n".join(lines), btn
         return None, None
     best = results[0]["score"]
     c = results[0]["chunk"]
@@ -1110,11 +1202,15 @@ def answer_for(q):
                                               callback_data=f"art:{c['doc_index']}"))
     else:
         extra = [r for r in results[1:]
-                 if r["score"] >= best * 0.45 and r["chunk"]["title"] != c["title"]][:2]
+                 if r["score"] >= best * 0.35 and r["chunk"]["title"] != c["title"]][:2]
         for r in extra:
             rc = r["chunk"]
             kb_btn.add(types.InlineKeyboardButton("→ " + clip(rc["title"], 40),
                                                   callback_data=f"art:{rc['doc_index']}"))
+    matched_now = [t for t in query_tokens(q) if token_in(t, c["tokset"])]
+    if len(matched_now) < 2:
+        lines.append("")
+        lines.append("Если это не то, что вы искали — сформулируйте вопрос иначе или напишите /rep.")
     return "\n\n".join(lines), kb_btn
 
 
