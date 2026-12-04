@@ -1,0 +1,22 @@
+name: Deploy
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  deploy:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - run: pip install -r requirements.txt
+      - run: |
+          export BOT_TOKEN=$BOT_TOKEN
+          export WEBHOOK_URL=$WEBHOOK_URL
+          echo "$BOT_TOKEN" > bot_token.txt
+          git add . && git commit -m "add token" && git push
