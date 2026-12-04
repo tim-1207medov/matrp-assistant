@@ -9,7 +9,6 @@
 
 Опционально (умные ответы на любые формулировки):
     GEMINI_API_KEY=ключ GEMINI_MODEL=gemini-2.0-flash TOKEN=... python bot.py
-    Ключ берётся бесплатно на https://aistudio.google.com/apikey
 """
 
 import json
@@ -122,7 +121,14 @@ SYNONYMS = {
     "нонрп": "нонрп нрп вне роли",
     "метагейминг": "метагейминг мг",
     "пауэргейминг": "пауэргейминг пг",
-    "донат": "донат матрешкоины премиум магазин",
+    "деморган": "деморган тюрьма кпз",
+    "кпз": "кпз тюрьма деморган",
+    "donat": "донат матрешкоины премиум магазин",
+    "ранг": "ранг повышение повышение через форум",
+    "повышение": "повышение ранг",
+    "повыситься": "повышение ранг",
+    "вступить": "вступить фракция организация полиция армия больница",
+    "вступление": "вступление фракция организация",
 }
 
 STOPWORDS = {
@@ -139,8 +145,7 @@ STOPWORDS = {
 }
 
 # ---------------- ГЛОССАРИЙ RP-ТЕРМИНОВ ----------------
-# Определения взяты из официальной статьи «RP-термины, отыгровки и команды»
-# (support.matrp.ru) — бот отвечает одним внятным абзацем вместо простыни.
+# Определения из официальной статьи «RP-термины, отыгровки и команды» (support.matrp.ru).
 
 GLOSSARY = {
     "дм": ("DM", "Deathmatch", "Убийство без причины."),
@@ -181,6 +186,28 @@ GLOSSARY = {
     "ик": ("IC", "In Character",
            "В роли персонажа: внутриигровая информация и действия. "
            "IC-чат — обмен внутриигровой информацией."),
+    "аим": ("AIM", "Aimbot", "Читы, связанные с автоматическим наведением на игрока."),
+    "афк": ("AFK", "Away From Keyboard", "Отход от компьютера/клавиатуры; персонаж бездействует."),
+    "кпз": ("КПЗ", "Камера предварительного заключения",
+            "Тюрьма (деморган): место, куда помещают игроков за нарушение законов сервера "
+            "или правил. Досрочный выход — через адвоката или после отбытия срока."),
+    "деморган": ("Деморган", "КПЗ",
+                 "Помещение игрока в КПЗ (тюрьму) за нарушение правил; срок назначает администратор."),
+    "вирт": ("Вирты", "игровая валюта",
+             "Игровые деньги проекта. Покупка виртов у посторонних за реальные деньги "
+             "связана с риском блокировки — смотри правила."),
+}
+
+# латинские написания → кириллические аббревиатуры (MG и МГ для поиска — разные слова!)
+LAT2CYR = {
+    "mg": "мг", "dm": "дм", "pg": "пг", "tk": "тк", "rk": "рк", "gm": "гм",
+    "sk": "ск", "db": "дб", "bh": "бх", "sh": "сх", "ff": "фф", "ck": "цк",
+    "urp": "урп", "nrp": "нрп", "orp": "орп", "tdm": "тдм", "mdm": "мдм",
+    "pk": "пк", "fck": "фцк", "ooc": "оос", "ic": "ик", "fr": "фр", "fm": "фм",
+    "metagaming": "мг", "powergaming": "пг", "deathmatch": "дм", "godmode": "гм",
+    "revengekill": "рк", "spawnkill": "ск", "teamkill": "тк", "bunnyhop": "бх",
+    "speedhack": "сх", "nonrp": "нрп", "fastreloading": "фр", "fastmoving": "фм",
+    "friendlyfire": "фф", "characterkill": "цк", "playerkill": "пк",
 }
 
 # как полное название → аббревиатура глоссария
@@ -201,16 +228,12 @@ def glossary_lookup(query):
     q = query.lower().replace("ё", "е")
     words = re.findall(r"[a-zа-я]+", q)
     core = [w for w in words if w not in STOPWORDS and len(w) >= 2]
+    core = [LAT2CYR.get(w, w) for w in core]
     if not core:
         return None
     asking = bool(DEFINITION_RE.search(q))
     if not (asking or len(core) == 1):
         return None
-    if len(core) == 1:
-        w = core[0]
-        if w in GLOSSARY:
-            return w
-        return FULL2ABBR.get(w)
     for w in core:
         if w in GLOSSARY:
             return w
@@ -229,12 +252,15 @@ def trim(text, limit=800):
         return cut[:ends[-1].end()].rstrip()
     return cut + "…"
 
+
 # Русские окончания для лёгкого стемминга
-ENDINGS = [
-    "иями", "ями", "ами", "ов", "ев", "ей", "ий", "ый", "ая", "яя", "ое", "ее",
-    "ые", "ие", "ую", "юю", "ом", "ем", "ам", "ям", "ах", "ях", "ть", "ла", "ло",
-    "ли", "ешь", "ишь", "ую", "ет", "ит", "ут", "ют", "ат", "ят", "ся", "сь",
-]
+ENDINGS = sorted([
+    "иями", "рования", "ования", "циями", "ций", "ции", "ция", "цию", "циях",
+    "ние", "ния", "ний", "тся", "ться", "ями", "ами", "ов", "ев", "ей", "ий",
+    "ый", "ой", "ая", "яя", "ое", "ее", "ые", "ие", "ую", "юю", "ом", "ем",
+    "ам", "ям", "ах", "ях", "ть", "ла", "ло", "ли", "ешь", "ишь", "ую", "ет",
+    "ит", "ут", "ют", "ат", "ят", "ся", "сь", "ы", "и", "у", "ю", "е", "а",
+], key=len, reverse=True)
 
 
 def normalize(text):
@@ -254,17 +280,35 @@ def tokenize(text):
     for w in normalize(text).split():
         if not w or w in STOPWORDS:
             continue
+        if w in LAT2CYR:
+            tokens.append(LAT2CYR[w])
         tokens.append(stem(w) if len(w) > 4 else w)
     return tokens
 
 
 def query_tokens(raw):
-    raw = " " + raw + " "
+    raw = " " + raw.lower().replace("ё", "е") + " "
     expanded = raw
     for slang, full in SYNONYMS.items():
         if re.search(r"[^а-яa-z]" + slang + r"[^а-яa-z]", raw):
             expanded += " " + full
     return tokenize(expanded)
+
+
+def token_in(t, tokens):
+    """Совпадение по целому слову; для длинных слов — по префиксу (жалоб~жалобы)."""
+    if t in tokens:
+        return True
+    if len(t) >= 5:
+        for tok in tokens:
+            if len(tok) >= 5 and (tok.startswith(t) or t.startswith(tok)):
+                return True
+    return False
+
+
+def word_boundary_hit(term, text):
+    """True, если term встречается в text как отдельное слово (не внутри слова)."""
+    return re.search(r"(?<![а-яa-z0-9])" + re.escape(term) + r"(?![а-яa-z0-9])", text, re.I) is not None
 
 
 # ---------------- БАЗА ЗНАНИЙ ----------------
@@ -276,7 +320,6 @@ class KnowledgeBase:
         self.chunks = []
         for di, d in enumerate(self.docs):
             self.chunks.extend(self._split_doc(di, d))
-        # словарь для idf
         df = {}
         for c in self.chunks:
             for t in set(c["tokens"]):
@@ -312,53 +355,54 @@ class KnowledgeBase:
                 "title": doc["title"],
                 "url": doc["url"],
                 "text": ch,
-                "tokens": tokenize(ch[:1500]),
+                "tokens": tokenize(ch),
+                "tokset": set(tokenize(ch)),
             })
         return out
 
-    def search(self, query, top_k=4):
+    def search(self, query, top_k=5):
         qt = query_tokens(query)
         if not qt:
             return []
-        is_definition_query = bool(DEFINITION_RE.search(query))
+        uniq = list(dict.fromkeys(qt))
+        is_def = bool(DEFINITION_RE.search(query)) or (
+            len(uniq) == 1 and (len(uniq[0]) <= 3 or uniq[0] in ABBR_TOKENS))
         scored = []
         for c in self.chunks:
-            score = 0.0
-            hit = 0
-            for t in qt:
-                if t in c["tokens"]:
-                    hit += 1
-                    score += self.idf.get(t, 1.0)
-            if not hit:
+            matched = [t for t in uniq if token_in(t, c["tokset"])]
+            if not matched:
                 continue
-            matched = [t for t in qt if t in c["tokens"]]
-            # фрагмент релевантен, только если совпало «сильное» слово:
-            # длинный термин или известная аббревиатура, а не частица
-            if not [t for t in matched if len(t) >= 4 or t in ABBR_TOKENS]:
+            strong = [t for t in matched if len(t) >= 4 or t in ABBR_TOKENS]
+            if not strong:
                 continue
-            # вопрос «что такое X» — поднимаем фрагменты с определением
-            if is_definition_query:
-                for t in matched:
-                    if re.search(rf"\b{re.escape(t)}\b\s*(?:\(|—|–|-|это)", c["text"], re.I):
-                        score *= 2.2
-                        break
-            cover = hit / len(qt)
-            # фраза целиком — сильный бонус
+            score = sum(self.idf.get(t, 1.0) for t in strong)
+            # термин в начале блока (в заголовке пункта) — сильный сигнал
+            if any(word_boundary_hit(t, c["text"][:120]) for t in strong):
+                score *= 2.0
+            # блок, где термин определяется («X — это...», «X (...»)
+            for t in strong:
+                if re.search(r"(?<![а-яa-z0-9])" + re.escape(t) + r"(?![а-яa-z0-9])\s*(?:\(|—|–|-)\s*(?:это|бой|использование|блок|запрещ|прави|оруж|наказан|персонаж|игрок|описание)?",
+                             c["text"], re.I):
+                    score *= 1.6 if not is_def else 2.5
+                    break
+            # вопрос «что такое X» — поднимаем фрагменты из статьи с терминами
+            if is_def and "термин" in c["title"].lower():
+                score *= 3.0
+            # фраза целиком — бонус
             if normalize(query)[:60] in normalize(c["text"]):
-                score *= 1.6
-            # совпадение с названием статьи
+                score *= 1.5
+            # совпадение с названием статьи — сильный сигнал
             title_tokens = tokenize(c["title"])
-            if title_tokens and sum(1 for t in qt if t in title_tokens) / max(1, len(qt)) > 0.34:
+            if title_tokens and sum(1 for t in uniq if t in title_tokens) / len(uniq) > 0.34:
                 score *= 1.8
-            score *= 1 + 0.25 * cover
-            # штраф за длинные фрагменты — короткие точные пункты ценнее
-            score /= 1.0 + len(c["text"]) / 700.0
+            cover = len(matched) / len(uniq)
+            score *= 1 + 0.6 * cover
+            score /= 1.0 + len(c["text"]) / 800.0
             scored.append((score, c))
         scored.sort(key=lambda x: -x[0])
         results = []
         per_doc = {}
         for score, c in scored:
-            # не более двух фрагментов с одной статьи
             if per_doc.get(c["doc_index"], 0) >= 2:
                 continue
             per_doc[c["doc_index"]] = per_doc.get(c["doc_index"], 0) + 1
@@ -366,6 +410,7 @@ class KnowledgeBase:
             if len(results) >= top_k:
                 break
         return results
+
     def top_context(self, query, k=6):
         parts = []
         for r in self.search(query, top_k=k + 2):
@@ -380,14 +425,44 @@ KB = KnowledgeBase(DATA_FILE)
 GLOSSARY_DOC_INDEX = next((i for i, d in enumerate(KB.docs)
                            if "термин" in d["title"].lower()), 0)
 
+# ---------------- ИЗВЛЕЧЕНИЕ РЕЛЕВАНТНЫХ ПРЕДЛОЖЕНИЙ ----------------
+
+SENT_SPLIT = re.compile(r"(?<=[.!?])\s+|\n+")
+
+
+def relevant_extract(text, qt, limit=450):
+    """Возвращает предложения фрагмента, в которых встречаются слова запроса."""
+    qset = set(qt)
+    sents = [(i, s.strip()) for i, s in enumerate(SENT_SPLIT.split(text)) if s.strip()]
+    hits = []
+    for i, s in sents:
+        st = set(tokenize(s))
+        sc = sum(2 if t in st and (len(t) >= 4 or t in ABBR_TOKENS) else 1
+                 for t in qset if token_in(t, st))
+        if sc:
+            hits.append((i, sc, s))
+    if not hits:
+        return None
+    hits.sort(key=lambda x: (-x[1], x[0]))
+    picked, used = [], 0
+    for i, sc, s in hits:
+        if used + len(s) > limit:
+            continue
+        picked.append(i)
+        used += len(s)
+        if used >= 220:
+            break
+    return "\n".join(s for i, s in sorted(sents) if i in set(picked))
+
+
 # ---------------- GEMINI (опционально) ----------------
 
 GEMINI_SYS = (
     "Ты — «Матрешка Ассистент», помощник по правилам игрового проекта Matreshka RP. "
     "Отвечай ТОЛЬКО на основе приведённого контекста с правилами. "
     "Указывай номера пунктов правил (например «согласно п. 3.7»). "
-    "Если в контексте нет ответа, так и скажи и посоветуй задать вопрос администрацию через /rep или на forum.matrp.ru. "
-    "Если вопрос вообще не про Матрешку РП и её правила — вежливо объясни, что ты про правила проекта. "
+    "Если в контексте нет ответа, так и скажи и посоветуй задать вопрос администрации через /rep или на forum.matrp.ru. "
+    "Если вопрос вообще не про Матрешку РП и её правила — вежливо объясни, что ты отвечаешь только про правила проекта. "
     "Отвечай кратко, по-русски, без воды."
 )
 
@@ -419,8 +494,9 @@ WELCOME = (
     "• правила администрации\n"
     "• правила подачи жалоб\n"
     "• и много всего остального про игру\n\n"
-    "Просто напиши свой вопрос текстом — например: «что будет за обман игрока» или «как подать жалобу». "
-    "Или выбери раздел в меню 👇"
+    "Просто напиши свой вопрос текстом — например: «что такое мг» или «как подать жалобу». "
+    "Или выбери раздел в меню 👇\n\n"
+    "Меню команд — по кнопке ☰ рядом с полем ввода."
 )
 
 
@@ -452,6 +528,20 @@ def cmd_start(message):
     bot.send_message(message.chat.id, WELCOME, reply_markup=main_menu_keyboard())
 
 
+@bot.message_handler(commands=["topics"])
+def cmd_topics(message):
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for key, label in MAIN_CATEGORIES + EXTRA_CATEGORIES:
+        kb.add(types.InlineKeyboardButton(label, callback_data=f"cat:{key}"))
+    kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
+    bot.send_message(message.chat.id, "Все разделы базы знаний:", reply_markup=kb)
+
+
+@bot.message_handler(commands=["ping"])
+def cmd_ping(message):
+    bot.send_message(message.chat.id, f"✅ Жив. Статей в базе: {len(KB.docs)}.")
+
+
 @bot.callback_query_handler(func=lambda c: True)
 def on_callback(call):
     data = call.data
@@ -462,7 +552,7 @@ def on_callback(call):
         elif data == "howto":
             bot.edit_message_text(
                 "Напиши вопрос обычным текстом, любыми словами:\n"
-                "• «что за чс если продавать вирты»\n"
+                "• «что такое мг»\n"
                 "• «наказание за дм»\n"
                 "• «как каптить территорию»\n"
                 "• «хочу обжаловать бан»\n\n"
@@ -509,29 +599,82 @@ def send_doc(chat_id, di):
 
 # ---------------- ОТВЕТ НА ВОПРОС ----------------
 
-def format_results(results, max_results=3):
+def menu_btn():
+    kb_btn = types.InlineKeyboardMarkup()
+    kb_btn.add(types.InlineKeyboardButton("📚 Открыть меню разделов", callback_data="menu"))
+    return kb_btn
+
+
+ROUTES = [
+    (re.compile(r"жалоб.*администрац|администрац.*жалоб|жалоб.{0,15}админ|на админ"), "жалобы на администрацию"),
+    (re.compile(r"вступ.{0,20}(полиц|фрак|армия|больниц|правительств|опг|банд|сгб|мчс|гтрк)"), "вступление во фракцию"),
+    (re.compile(r"жалоб.*лидер|лидер.*жалоб"), "жалобы на лидеров"),
+    (re.compile(r"обжаловать|обжалование|снять наказание|как вернуть"), "обжалования наказаний"),
+    (re.compile(r"жалоб"), "жалобы на игроков"),
+]
+
+
+def route_doc(q):
+    """Прямая маршрутизация: вопрос про жалобу → нужная статья раздела «Жалобы»."""
+    ql = " " + normalize(q) + " "
+    for pat, title_part in ROUTES:
+        if pat.search(ql):
+            for di, d in enumerate(KB.docs):
+                if title_part in d["title"].lower():
+                    return di
+    return None
+
+
+def answer_for(q):
+    """Чистая функция: возвращает (текст, доп_кнопки) или None, если не нашла."""
+    # 1) прямое определение термина (МГ, ПГ, ООС, деморган и т. п.)
+    gkey = glossary_lookup(q)
+    if gkey:
+        ab, full, defin = GLOSSARY[gkey]
+        lines = [f"📖 {ab} ({full}) — {defin}"]
+        try:
+            res = [r for r in KB.search(gkey)
+                   if r["chunk"]["doc_index"] != GLOSSARY_DOC_INDEX]
+            if res:
+                c = res[0]["chunk"]
+                snippet = relevant_extract(c["text"], query_tokens(gkey), limit=350) or trim(c["text"], 350)
+                lines += ["", "Связанное правило:",
+                          f"🔹 {c['category_title']} — {c['title']}",
+                          snippet,
+                          f"Источник: {c['url']}"]
+        except Exception:
+            pass
+        lines.append("")
+        lines.append(f"Источник: {KB.docs[GLOSSARY_DOC_INDEX]['url']}")
+        return "\n".join(lines), None
+
+    # 2) маршрутизация жалоб
+    ri = route_doc(q)
+    if ri is not None:
+        d = KB.docs[ri]
+        chunk = next((c for c in KB.chunks if c["doc_index"] == ri), None)
+        body = relevant_extract(chunk["text"], query_tokens(q), limit=550) if chunk else None
+        body = body or trim((chunk["text"] if chunk else d["text"]), 550)
+        kb_btn = menu_btn()
+        return f"📩 {d['title']}\n\n{body}\n\nИсточник: {d['url']}", kb_btn
+
+    # 3) поиск по базе
+    results = KB.search(q)
     if not results:
-        return None
+        return None, None
     best = results[0]["score"]
-    blocks = []
-    shown_titles = set()
-    for r in results:
-        c = r["chunk"]
-        if r["score"] < best * 0.45:
-            continue
-        if c["title"] in shown_titles and len(blocks) >= 1:
-            continue
-        shown_titles.add(c["title"])
-        blocks.append(
-            f"🔹 {c['category_title']} — {c['title']}\n"
-            f"{trim(c['text'], 800)}\n"
-            f"Источник: {c['url']}"
-        )
-        if len(blocks) >= max_results:
-            break
-    if not blocks:
-        return None
-    return "\n\n———\n\n".join(blocks)
+    c = results[0]["chunk"]
+    snippet = relevant_extract(c["text"], query_tokens(q), limit=450) or trim(c["text"], 450)
+    lines = [f"🔹 {c['category_title']} — {c['title']}",
+             snippet,
+             f"Источник: {c['url']}"]
+    extra = [r for r in results[1:]
+             if r["score"] >= best * 0.45 and r["chunk"]["title"] != c["title"]][:2]
+    kb_btn = menu_btn()
+    for r in extra:
+        rc = r["chunk"]
+        kb_btn.add(types.InlineKeyboardButton("→ " + clip(rc["title"], 40), callback_data=f"art:{rc['doc_index']}"))
+    return "\n\n".join(lines), kb_btn
 
 
 @bot.message_handler(content_types=["text"])
@@ -539,50 +682,23 @@ def on_text(message):
     q = message.text.strip()
     if not q:
         return
-    # прямое определение термина (МГ, ПГ, ООС и т. п.)
-    gkey = glossary_lookup(q)
-    if gkey:
-        ab, full, defin = GLOSSARY[gkey]
-        lines = [f"📖 {ab} ({full}) — {defin}", "",
-                 f"Источник: {KB.docs[GLOSSARY_DOC_INDEX]['url']}"]
-        try:
-            res = [r for r in KB.search(gkey)
-                   if r["chunk"]["doc_index"] != GLOSSARY_DOC_INDEX]
-            if res:
-                c = res[0]["chunk"]
-                lines += ["", "Связанное правило:",
-                          f"🔹 {c['category_title']} — {c['title']}",
-                          trim(c["text"], 600),
-                          f"Источник: {c['url']}"]
-        except Exception:
-            pass
-        kb_btn = types.InlineKeyboardMarkup()
-        kb_btn.add(types.InlineKeyboardButton("📚 Открыть меню разделов", callback_data="menu"))
-        bot.send_message(message.chat.id, "\n".join(lines), reply_markup=kb_btn,
-                         disable_web_page_preview=True)
-        return
-    results = KB.search(q)
+    answer, extra_btn = answer_for(q)
 
     if GEMINI_API_KEY:
         try:
             context = KB.top_context(q)
             answer = ask_gemini(q, context)
-            kb_btn = types.InlineKeyboardMarkup()
-            kb_btn.add(types.InlineKeyboardButton("📚 Открыть меню разделов", callback_data="menu"))
-            bot.send_message(message.chat.id, answer, reply_markup=kb_btn,
+            bot.send_message(message.chat.id, answer, reply_markup=menu_btn(),
                              disable_web_page_preview=True)
             return
         except Exception as e:
-            print("Gemini error:", repr(e))
+            print("Gemini error:", repr(e), flush=True)
 
-    answer = format_results(results)
     if answer:
-        kb_btn = types.InlineKeyboardMarkup()
-        kb_btn.add(types.InlineKeyboardButton("📚 Открыть меню разделов", callback_data="menu"))
-        header = "Вот что я нашла по правилам:\n\n"
-        for i in range(0, len(header + answer), MAX_MESSAGE_LEN):
-            bot.send_message(message.chat.id, (header + answer)[i:i + MAX_MESSAGE_LEN],
-                             reply_markup=kb_btn if i + MAX_MESSAGE_LEN >= len(header + answer) else None,
+        text = "Вот что нашла по правилам:\n\n" + answer
+        for i in range(0, len(text), MAX_MESSAGE_LEN):
+            bot.send_message(message.chat.id, text[i:i + MAX_MESSAGE_LEN],
+                             reply_markup=extra_btn if i + MAX_MESSAGE_LEN >= len(text) else menu_btn(),
                              disable_web_page_preview=True)
     else:
         bot.send_message(
@@ -599,12 +715,22 @@ def main():
         print("ОШИБКА: токен не найден.")
         print("Создай файл bot_token.txt рядом с bot.py и вставь в него токен из @BotFather.")
         raise SystemExit(1)
-    print(f"Матрешка Ассистент запущена. Статей в базе: {len(KB.docs)}")
+    print(f"Матрешка Ассистент запущена. Статей в базе: {len(KB.docs)}", flush=True)
+    try:
+        bot.set_my_commands([
+            types.BotCommand("start", "Меню и разделы правил"),
+            types.BotCommand("topics", "Все разделы базы знаний"),
+            types.BotCommand("ping", "Проверить, жив ли бот"),
+        ])
+        bot.set_chat_menu_button(chat_menu_button=types.MenuButtonCommands())
+        print("Меню команд установлено", flush=True)
+    except Exception as e:
+        print("Не удалось установить команды:", repr(e), flush=True)
     while True:
         try:
-            bot.infinity_polling(skip_pending=True, timeout=25)
+            bot.infinity_polling(timeout=25)
         except Exception as e:
-            print("Перезапуск polling после ошибки:", repr(e))
+            print("Перезапуск polling после ошибки:", repr(e), flush=True)
             time.sleep(5)
 
 
