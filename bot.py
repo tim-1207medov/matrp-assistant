@@ -682,32 +682,42 @@ def on_text(message):
     q = message.text.strip()
     if not q:
         return
-    answer, extra_btn = answer_for(q)
+    try:
+        print("Вопрос:", q[:100], flush=True)
+        answer, extra_btn = answer_for(q)
 
-    if GEMINI_API_KEY:
+        if GEMINI_API_KEY:
+            try:
+                context = KB.top_context(q)
+                answer = ask_gemini(q, context)
+                bot.send_message(message.chat.id, answer, reply_markup=menu_btn(),
+                                 disable_web_page_preview=True)
+                return
+            except Exception as e:
+                print("Gemini error:", repr(e), flush=True)
+
+        if answer:
+            text = "Вот что нашла по правилам:\n\n" + answer
+            for i in range(0, len(text), MAX_MESSAGE_LEN):
+                bot.send_message(message.chat.id, text[i:i + MAX_MESSAGE_LEN],
+                                 reply_markup=extra_btn if i + MAX_MESSAGE_LEN >= len(text) else menu_btn(),
+                                 disable_web_page_preview=True)
+        else:
+            bot.send_message(
+                message.chat.id,
+                "Не нашла подходящих пунктов 🤔\n\nПопробуй переформулировать или выбери раздел в меню. "
+                "Сложные случаи (споры с администрацией, апелляции) решаются через репорт /rep в игре "
+                "или на форуме: https://forum.matrp.ru",
+                reply_markup=main_menu_keyboard(),
+            )
+    except Exception as e:
+        print("Ошибка ответа:", repr(e), flush=True)
         try:
-            context = KB.top_context(q)
-            answer = ask_gemini(q, context)
-            bot.send_message(message.chat.id, answer, reply_markup=menu_btn(),
-                             disable_web_page_preview=True)
-            return
-        except Exception as e:
-            print("Gemini error:", repr(e), flush=True)
-
-    if answer:
-        text = "Вот что нашла по правилам:\n\n" + answer
-        for i in range(0, len(text), MAX_MESSAGE_LEN):
-            bot.send_message(message.chat.id, text[i:i + MAX_MESSAGE_LEN],
-                             reply_markup=extra_btn if i + MAX_MESSAGE_LEN >= len(text) else menu_btn(),
-                             disable_web_page_preview=True)
-    else:
-        bot.send_message(
-            message.chat.id,
-            "Не нашла подходящих пунктов 🤔\n\nПопробуй переформулировать или выбери раздел в меню. "
-            "Сложные случаи (споры с администрацией, апелляции) решаются через репорт /rep в игре "
-            "или на форуме: https://forum.matrp.ru",
-            reply_markup=main_menu_keyboard(),
-        )
+            bot.send_message(message.chat.id,
+                             "Что-то пошло не так при обработке вопроса 🤔 Попробуй задать его другими словами.",
+                             reply_markup=main_menu_keyboard())
+        except Exception:
+            pass
 
 
 def main():
@@ -722,7 +732,7 @@ def main():
             types.BotCommand("topics", "Все разделы базы знаний"),
             types.BotCommand("ping", "Проверить, жив ли бот"),
         ])
-        bot.set_chat_menu_button(chat_menu_button=types.MenuButtonCommands())
+        bot.set_chat_menu_button(menu_button=types.MenuButtonCommands())
         print("Меню команд установлено", flush=True)
     except Exception as e:
         print("Не удалось установить команды:", repr(e), flush=True)
