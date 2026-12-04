@@ -885,20 +885,56 @@ NAV_Q_RE = re.compile(r"\b(?:как\s+(?:дойти|доехать|добрат�
                       r"|где\s+(?:находится|находятся)|куда\s+(?:идти|ехать))\b", re.I)
 
 
+NAV_VERBS = {"дойт", "дой", "доех", "доеха", "добра", "добрат", "попас", "попад",
+             "находи", "наход", "найт", "идт", "еха", "карт"}
+
+
 def nav_answer(q):
-    """Вопросы-навигация («как дойти до шахты», «где находится банк») — ведём к GPS-навигатору."""
-    if not NAV_Q_RE.search(q.replace(ZWSP, "")):
+    """Вопросы-навигация («как дойти до шахты») — секция GPS-статьи про нужное место."""
+    ql = q.replace(ZWSP, "")
+    if not NAV_Q_RE.search(ql):
         return None
-    for d in KB.docs:
-        if re.search(r"мини-карта|GPS", d["title"], re.I):
-            body = format_rank_lines(d["text"].split("\n"), limit=700)
-            return ("\n".join([
-                f"📍 {d['title']}",
-                body,
-                "Конкретное место: откройте карту → иконка навигатора справа внизу → выберите локацию — на карте появится метка.",
-                f"Источник: {d['url']}",
-            ]))
-    return None
+    doc = next((d for d in KB.docs if re.search(r"мини-карта|GPS", d["title"], re.I)), None)
+    if not doc:
+        return None
+    lines = doc["text"].split("\n")
+    qt = sorted([t for t in tokenize(q) if len(t) >= 3 and t not in NAV_VERBS],
+                key=lambda t: KB.idf.get(t, 1.0), reverse=True)
+    hit = None
+    for t in qt:
+        for i, ln in enumerate(lines):
+            if t in set(tokenize(ln)):
+                hit = i
+                break
+        if hit is not None:
+            break
+    if hit is None:
+        body = format_rank_lines(lines, limit=700)
+        return "\n".join([
+            f"📍 {doc['title']}",
+            body,
+            "Конкретное место: откройте карту → иконка навигатора справа внизу → выберите локацию — на карте появится метка.",
+            f"Источник: {doc['url']}"])
+    start = hit
+    for j in range(hit, -1, -1):
+        if re.match(r"^\s*\[\d+\]", lines[j]):
+            start = j
+            break
+    else:
+        start = max(0, hit - 1)
+    end = len(lines)
+    for j in range(start + 1, len(lines)):
+        if re.match(r"^\s*\[\d+\]", lines[j]):
+            end = j
+            break
+    section = "\n".join(lines[start:end]).strip()
+    return "\n".join([
+        f"📍 {doc['title']}",
+        "Место, о котором вы спросили, есть в GPS-навигаторе:",
+        section,
+        "",
+        "Как добраться: откройте карту → иконка навигатора справа внизу → выберите место — на карте появится метка, двигайтесь по ней.",
+        f"Источник: {doc['url']}"])
 
 
 CLAUSE_HEAD = re.compile(r"^\d+(?:\.\d+)+\.?$")
