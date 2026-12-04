@@ -644,6 +644,9 @@ def parse_refs(q):
                   q, re.I)
     if m:
         nums.append(m.group(1))
+    m = re.search(r"\b(?:ук|коап|фп|устав|уставе)\s+(?:№\s*)?(\d+(?:\.\d+)*)\b", q, re.I)
+    if m:
+        nums.append(m.group(1))
     arts = re.findall(r"\b(?:ст|статья|статьи)\s*\.?\s*(\d+)\b", q, re.I)
     return sorted(set(nums), key=lambda x: (-len(x), x)), sorted({int(a) for a in arts})
 
@@ -686,6 +689,9 @@ def extract_clauses(text, nums, arts):
                 chapter.append((hdr, s.rstrip("."), body))
             if chapter:
                 parts = []
+                dotted = [c for c in chapter if "." in c[1]]
+                if dotted:
+                    chapter = dotted
                 if chapter[0][0]:
                     parts.append(chapter[0][0])
                 for _hdr, sub_num, body in chapter[:12]:
@@ -753,21 +759,41 @@ def answer_for(q):
     # 2) запрос с номером пункта/статьи («УК пункт 1.2», «статья 3»)
     nums, arts = parse_refs(q)
     if nums or arts:
-        cands = []
-        ri = route_doc(q)
-        if ri is not None:
-            cands.append(KB.docs[ri])
-        for r0 in KB.search(q, top_k=4):
-            d0 = KB.docs[r0["chunk"]["doc_index"]]
-            if d0 not in cands:
-                cands.append(d0)
+        rest = re.sub(r"\b(?:пункт|пункте|пунктов|пункты|раздел|разделе|глав\w*|абзац|статья|статьи|статье|статью|ст)\b",
+                      " ", normalize(q), flags=re.I)
+        rest = re.sub(r"\d+(?:\.\d+)*", " ", rest)
+        rest_q = " ".join(w for w in rest.split() if w not in STOPWORDS and len(w) >= 2)
+        cands, titled = [], False
+        if rest_q:
+            tokens = tokenize(rest_q)
+            scored = []
+            for di, d0 in enumerate(KB.docs):
+                tt = set(tokenize(d0["title"]))
+                sc = sum(2 for t in tokens if token_in(t, tt))
+                if sc:
+                    scored.append((sc, di))
+            scored.sort(key=lambda x: (-x[0], x[1]))
+            if scored:
+                titled = True
+                cands = [KB.docs[di] for _s, di in scored[:4]]
         if not cands:
-            # номер без темы — пробуем УК, потом уставы; иначе просим уточнить
+            ri = route_doc(q)
+            if ri is not None:
+                cands.append(KB.docs[ri])
+            for r0 in KB.search(q, top_k=4):
+                d0 = KB.docs[r0["chunk"]["doc_index"]]
+                if d0 not in cands:
+                    cands.append(d0)
+        if not cands:
             cands = [d for d in KB.docs if "УК РФ" in d["title"]]
+        found_any = False
         for d0 in cands[:4]:
+            if found_any:
+                break
             found = extract_clauses(d0["text"], nums, arts)
             if not found:
                 continue
+            found_any = True
             lines = [f"📖 {d0['title']}", ""]
             for kind, num, body in found[:3]:
                 if kind == "статья":
@@ -780,6 +806,35 @@ def answer_for(q):
             lines += ["", f"Источник: {d0['url']}",
                       "Нужен соседний пункт — напиши его номер, например «УК 1.3»."]
             return "\n".join(lines), menu_btn()
+        if not found_any and rest_q and titled:
+            d0 = cands[0]
+            di0 = KB.docs.index(d0)
+            heads = []
+            for ln in d0["text"].split("\n"):
+                s = ln.strip()
+                if CLAUSE_HEAD.match(s):
+                    n = s.rstrip(".")
+                elif RULE_HEAD.match(s):
+                    n = RULE_HEAD.match(s).group(1).rstrip(".")
+                else:
+                    continue
+                if n not in heads:
+                    heads.append(n)
+            groups = {}
+            for n in heads:
+                groups.setdefault(n.split(".")[0], []).append(n)
+            if groups:
+                avail = ", ".join(
+                    f"{g} ({', '.join(v[:3])}{'…' if len(v) > 3 else ''})"
+                    for g, v in list(groups.items())[:8])
+                txt = (f"📖 {d0['title']}\n\n"
+                       f"Пункта {', '.join(nums)} здесь нет.\n"
+                       f"Есть главы: {avail}\n\n"
+                       f"Напиши точный номер, например «{rest_q} {list(groups)[0]}.1».")
+                kb_btn = menu_btn()
+                kb_btn.add(types.InlineKeyboardButton("📖 Открыть статью целиком", callback_data=f"art:{di0}"))
+                return txt, kb_btn
+
         # не нашлось в кандидатах — ищем по всей базе
         hits = []
         for d0 in KB.docs:
