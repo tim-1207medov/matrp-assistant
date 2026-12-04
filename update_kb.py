@@ -60,55 +60,167 @@ def collect_kb():
     return docs
 
 
-def collect_forum():
-    FORUMS = {"admin_rules": "pravila-dla-administracii.1955", "complaints": "pravila-podaci-zalob.2491"}
-    titles = {"admin_rules": "Правила для Администрации", "complaints": "Правила подачи жалоб"}
+# Разделы форума, которые собираем: (категория, название, [разделы], фильтр заголовков)
+# Фильтр None = брать всё, кроме внутреннего мусора (EXCLUDE_RE).
+FORUM_SECTIONS = [
+    ("server1_orgs", "Организации Сервера #1",
+     ["gosudarstvennye-organizacii.19", "nelegalnye-organizacii.20",
+      "pravitelstvo-oblasti.40", "armia.42", "gorodskaa-bolnica.45", "gtrk-temp.47",
+      "policia.49", "sgb.51", "mcs.69", "opg-offniki.52", "opg-tambovskoe.53", "opg-kavkazskoe.72"],
+     None),
+    ("unofficial_orgs", "Неофициальные организации",
+     ["neoficialnye-organizacii.3472"], r"(правил|информаци|info|официально)"),
+    ("leader_applications", "Заявления на пост лидера",
+     ["zaavlenia-na-post-lidera.179"], r"(заявлени)"),
+    ("events_forum", "Мероприятия", ["meropriatia.3470"], None),
+    ("for_newbies", "Для новичков", ["dla-novickov.2243"], None),
+    ("ready_info", "Готовая информация", ["gotovaa-informacia.124"], None),
+    ("market_rules", "Игровой рынок", ["igrovoj-rynok.22"], r"(правил|памятк|инструкц|оформлени)"),
+]
+
+# Внутренний мусор в организационных разделах не собираем
+EXCLUDE_RE = re.compile(
+    r"(заявлен|отчет|отчёт|рапорт|жалоб|приказ|анкет|набор|вступлен|перевод|восстановлен|"
+    r"кадровые|черный список|чёрный список|повышение в должности|залоб)", re.I)
+
+INCLUDE_RE = re.compile(
+    r"(руководств|инструкц|надзор|патрульн|служб|кубок|расписан|построени|подразделени|"
+    r"реестр|штаб|ико|устав|система повышен|система снят|информаци|правил|коап|ук рф|"
+    r"критерии|постановлен|гайд|faq|памятк|оформлени|федеральн|лектор|лент|новост)", re.I)
+
+ORG_NAMES = ["Матрешка 01", "Правительство", "Городская Больница", "ГТРК Темп", "Полиция",
+             "СГБ", "МЧС", "Оффники", "Тамбовское", "Кавказское", "Rоссии", "Армия"]
+
+ORG_SLUG2NAME = {
+    "pravitelstvo-oblasti": "Правительство", "armia": "Армия",
+    "gorodskaa-bolnica": "Городская Больница", "gtrk-temp": "ГТРК Темп",
+    "policia": "Полиция", "sgb": "СГБ", "mcs": "МЧС",
+    "opg-offniki": "Оффники", "opg-tambovskoe": "Тамбовское", "opg-kavkazskoe": "Кавказское",
+}
+
+
+def clean_title(t):
+    t = re.sub(r"^(ЗАКРЕПЛЕНО|ВАЖНО|ИНФОРМАЦИЯ|НЕ АКТУАЛЬНО|ОТКРЫТО|ЗАКРЫТО|ОЖИДАЕТ РЕШЕНИЯ|"
+               r"ОБСУЖДЕНИЕ|\[ШАБЛОН\]|ОБЪЯВЛЕНИЕ|ГАЙД)+", "", t)
+    org = None
+    for o in ORG_NAMES:
+        if o.lower() in t.lower():
+            org = o
+            break
+    if " | " in t:
+        t = t.split(" | ", 1)[1]
+    t = re.sub(r"[\U0001F1F7-\U0001F1FF🪖🚔🩺🚑]+\s*$", "", t).strip()
+    return re.sub(r"\s+", " ", t).strip()
+
+
+def thread_pages(section, max_pages=40):
+    """Все треды раздела с пагинацией: {tid: path}."""
+    links = {}
+    for page in range(1, max_pages + 1):
+        u = f"https://forum.matrp.ru/index.php?forums/{section}/" + (f"page-{page}" if page > 1 else "")
+        try:
+            html = get(u)
+        except Exception:
+            break
+        found = re.findall(r'href="(/index\.php\?threads/([a-z0-9\-]+)\.(\d+)/)"', html)
+        new = False
+        for path, _slug, tid in found:
+            if tid not in links:
+                links[tid] = path
+                new = True
+        if not new:
+            break
+        time.sleep(0.2)
+    return links
+
+
+def fetch_thread(path, keep_fn):
+    try:
+        html = get("https://forum.matrp.ru" + path)
+        soup = bs4.BeautifulSoup(html, "html.parser")
+        h = soup.select_one("h1.p-title-value")
+        title = h.get_text(strip=True) if h else ""
+        if not title:
+            title = soup.title.get_text(strip=True).replace("| Форум Матрешки", "").strip()
+        arts = soup.select("article .message-body")
+        text = arts[0].get_text("\n", strip=True) if arts else ""
+        if len(text.strip()) <= 50:
+            return None
+        if keep_fn and not keep_fn(title):
+            return None
+        return {"title": title, "text": text, "url": "https://forum.matrp.ru" + path}
+    except Exception as e:
+        print("  skip", path, repr(e)[:70])
+        return None
+
+
+def collect_forum_sections():
     docs = []
-    for cat, slug in FORUMS.items():
-        page = 1
-        links = {}
-        while True:
-            u = f"https://forum.matrp.ru/index.php?forums/{slug}/" + (f"page-{page}" if page > 1 else "")
-            try:
-                html = get(u)
-            except Exception:
-                break
-            for _slug, tid in re.findall(r'href="(/index\.php\?threads/([a-z0-9\-]+)\.(\d+)/)"', html):
-                pass
-            found = re.findall(r'href="(/index\.php\?threads/([a-z0-9\-]+)\.(\d+)/)"', html)
-            new = False
-            for _prefix, _slug, tid in found:
-                if tid not in links:
-                    links[tid] = _slug
-                    new = True
-            if not new:
-                break
-            page += 1
-            time.sleep(0.3)
-        for tid, _slug in links.items():
-            path = f"/index.php?threads/{_slug}.{tid}/"
-            try:
-                html = get("https://forum.matrp.ru" + path)
-                soup = bs4.BeautifulSoup(html, "html.parser")
-                title = soup.title.get_text(strip=True).replace("| Форум Матрешки", "").strip()
-                arts = soup.select("article .message-body")
-                text = arts[0].get_text("\n", strip=True) if arts else ""
-                if len(text.strip()) > 50:
-                    docs.append({"category": cat, "category_title": titles[cat],
-                                 "title": title, "url": "https://forum.matrp.ru" + path, "text": text})
-                time.sleep(0.4)
-            except Exception as e:
-                print("skip", tid, repr(e))
-        print(cat, len(links))
+    for cat, cat_title, sections, title_re in FORUM_SECTIONS:
+        if title_re:
+            keep_fn = (lambda t, tr=title_re: bool(tr.search(t, re.I)))
+        else:
+            keep_fn = (lambda t: not EXCLUDE_RE.search(t))
+        if cat == "server1_orgs":
+            keep_fn = (lambda t: bool(INCLUDE_RE.search(t)) and not EXCLUDE_RE.search(t))
+        seen_tid = set()
+        for section in sections:
+            for tid, path in thread_pages(section).items():
+                if tid in seen_tid:
+                    continue
+                seen_tid.add(tid)
+                d = fetch_thread(path, keep_fn)
+                if d:
+                    t = clean_title(d["title"])
+                    slug = path.split("/threads/")[1].split(".")[0]
+                    if cat == "server1_orgs":
+                        for s, name in ORG_SLUG2NAME.items():
+                            if name and slug.startswith(s) and name.lower() not in t.lower():
+                                t = f"{name} — {t}"
+                                break
+                    docs.append({"category": cat, "category_title": cat_title,
+                                 "title": t, "url": d["url"], "text": d["text"]})
+                time.sleep(0.35)
+        print(cat, len([x for x in docs if x["category"] == cat]), flush=True)
     return docs
 
 
+def norm_title(t):
+    return re.sub(r"[^a-zа-я0-9]", "", t.lower())[:60]
+
+
 if __name__ == "__main__":
-    print("Скачиваю базу знаний...")
-    docs = collect_kb()
-    print("Скачиваю правила форума...")
-    docs += collect_forum()
+    import os
     out = "kb_data.json"
+    existing = []
+    if os.path.exists(out):
+        with open(out, encoding="utf-8") as f:
+            existing = json.load(f)
+    have_urls = {d.get("url") for d in existing}
+    have_titles = {norm_title(d["title"]) for d in existing}
+
+    print("Скачиваю базу знаний support.matrp.ru...")
+    try:
+        fresh = collect_kb()
+        print("  получено:", len(fresh))
+        # обновляем только новые URL: существующие статьи не трогаем
+        for d in fresh:
+            if d["url"] not in have_urls and norm_title(d["title"]) not in have_titles:
+                existing.append(d)
+                have_urls.add(d["url"])
+                have_titles.add(norm_title(d["title"]))
+        print("  новых с support:", len(existing) - sum(1 for _ in existing) if False else "")
+    except Exception as e:
+        print("  support недоступен, оставляем как есть:", repr(e)[:120])
+
+    print("Скачиваю разделы форума...")
+    n_before = len(existing)
+    for d in collect_forum_sections():
+        if d["url"] not in have_urls and norm_title(d["title"]) not in have_titles:
+            existing.append(d)
+            have_urls.add(d["url"])
+            have_titles.add(norm_title(d["title"]))
+
     with open(out, "w", encoding="utf-8") as f:
-        json.dump(docs, f, ensure_ascii=False, indent=1)
-    print("Готово:", len(docs), "статей ->", out)
+        json.dump(existing, f, ensure_ascii=False, indent=1)
+    print("Готово:", len(existing), "статей ->", out)
