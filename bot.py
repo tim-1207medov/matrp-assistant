@@ -637,9 +637,13 @@ ARTICLE_HEAD = re.compile(r"^Статья\s+\d+", re.I)
 
 
 def parse_refs(q):
-    """Номера пунктов («1.2», «пункт 3.7») и статей («статья 2») из запроса."""
+    """Номера пунктов («1.2», «пункт 3.7», «пункт 2») и статей («статья 2») из запроса."""
     q = re.sub(r"(\d),(\d)", r"\1.\2", q)
     nums = re.findall(r"\b\d+(?:\.\d+)+\b", q)
+    m = re.search(r"\b(?:пункт|пункте|пунктов|пункты|раздел|разделе|глав[аыу])\s*(?:№\s*)?(\d+(?:\.\d+)*)\b",
+                  q, re.I)
+    if m:
+        nums.append(m.group(1))
     arts = re.findall(r"\b(?:ст|статья|статьи)\s*\.?\s*(\d+)\b", q, re.I)
     return sorted(set(nums), key=lambda x: (-len(x), x)), sorted({int(a) for a in arts})
 
@@ -650,6 +654,46 @@ def extract_clauses(text, nums, arts):
     out = []
     for num in nums:
         head = num + "."
+        if "." not in num:
+            # глава: все подпункты 2.1, 2.2, ...
+            chapter = []
+            hdr = None
+            for i, ln in enumerate(lines):
+                s = ln.strip()
+                if not s:
+                    continue
+                if ARTICLE_HEAD.match(s):
+                    hdr = s
+                    continue
+                if not s.startswith(head):
+                    continue
+                block = [ln]
+                j = i + 1
+                while j < len(lines):
+                    s2 = lines[j].strip()
+                    if s2 and (CLAUSE_HEAD.match(s2) or RULE_HEAD.match(s2) or ARTICLE_HEAD.match(s2)):
+                        break
+                    block.append(lines[j])
+                    j += 1
+                body = " ".join(x.strip() for x in block).strip()
+                full = CLAUSE_HEAD.match(s) or RULE_HEAD.match(s)
+                if full:
+                    n_full = full.group(0).strip().rstrip(".")
+                    if body.startswith(n_full + "."):
+                        body = body[len(n_full) + 1:].strip()
+                    elif body.startswith(n_full):
+                        body = body[len(n_full):].strip()
+                chapter.append((hdr, s.rstrip("."), body))
+            if chapter:
+                parts = []
+                if chapter[0][0]:
+                    parts.append(chapter[0][0])
+                for _hdr, sub_num, body in chapter[:12]:
+                    parts.append(f"▪ {sub_num}. {trim(body, 300)}")
+                if len(chapter) > 12:
+                    parts.append(f"… всего в главе {len(chapter)} пунктов")
+                out.append(("глава", num, "\n".join(parts)))
+            continue
         for i, ln in enumerate(lines):
             s = ln.strip()
             if not s.startswith(head):
@@ -726,7 +770,13 @@ def answer_for(q):
                 continue
             lines = [f"📖 {d0['title']}", ""]
             for kind, num, body in found[:3]:
-                lines.append(f"{'Статья ' + num if kind == 'статья' else 'Пункт ' + num}: {body}")
+                if kind == "статья":
+                    lines.append(body)
+                elif kind == "глава":
+                    lines.append(f"Пункты {num}.x:")
+                    lines.append(body)
+                else:
+                    lines.append(f"Пункт {num}: {body}")
             lines += ["", f"Источник: {d0['url']}",
                       "Нужен соседний пункт — напиши его номер, например «УК 1.3»."]
             return "\n".join(lines), menu_btn()
