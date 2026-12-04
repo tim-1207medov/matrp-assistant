@@ -22,6 +22,56 @@ def get(url):
 
 
 def collect_kb():
+    from concurrent.futures import ThreadPoolExecutor, as_completed
+    main_html = get("https://support.matrp.ru/hc/knowledge_base/ru")
+    cat_links = set(re.findall(r'/hc/knowledge_base/ru/categories/([a-z0-9_\-]+)', main_html))
+    pat = re.compile(r'href="(/hc/knowledge_base/articles/\d+-[^"]*)"')
+    links = []
+    for cat in sorted(cat_links):
+        page = 1
+        seen = set()
+        while True:
+            u = f"https://support.matrp.ru/hc/knowledge_base/ru/categories/{cat}" + (f"/page-{page}" if page > 1 else "")
+            try:
+                html = get(u)
+            except Exception:
+                break
+            found = pat.findall(html)
+            new = [f for f in found if f not in seen]
+            if not new:
+                break
+            for f in new:
+                seen.add(f)
+                links.append((cat, f))
+            page += 1
+    print(f"  статей на выборку — {len(links)}", flush=True)
+
+    def one(item):
+        cat, link = item
+        try:
+            html = get("https://support.matrp.ru" + link)
+            soup = bs4.BeautifulSoup(html, "html.parser")
+            title = next((h1.get_text(strip=True) for h1 in soup.find_all(["h1", "h2"])
+                          if h1.get_text(strip=True) and h1.get_text(strip=True) != "МАТРЕШКА RP"), link)
+            art = soup.find("article") or soup.find("main") or soup.body
+            text = art.get_text("\n", strip=True) if art else ""
+            if len(text.strip()) <= 50:
+                return None
+            return {"category": cat, "category_title": cat, "title": title,
+                    "url": "https://support.matrp.ru" + link, "text": text}
+        except Exception as e:
+            print("  skip", link, repr(e)[:70], flush=True)
+            return None
+
+    docs = []
+    with ThreadPoolExecutor(max_workers=8) as pool:
+        for r in as_completed([pool.submit(one, i) for i in links]):
+            if r.result():
+                docs.append(r.result())
+    return docs
+
+
+def collect_kb():
     main_html = get("https://support.matrp.ru/hc/knowledge_base/ru")
     cat_links = set(re.findall(r'/hc/knowledge_base/ru/categories/([a-z0-9\-]+)', main_html))
     pat = re.compile(r'href="(/hc/knowledge_base/articles/\d+-[^"]*)"')
@@ -154,7 +204,8 @@ def fetch_thread(path, keep_fn):
         return None
 
 
-def collect_forum_sections():
+def collect_forum_sections(progress_cb=None):
+    from concurrent.futures import ThreadPoolExecutor, as_completed
     docs = []
     for cat, cat_title, sections, title_re in FORUM_SECTIONS:
         if title_re:
@@ -163,30 +214,55 @@ def collect_forum_sections():
             keep_fn = (lambda t: not EXCLUDE_RE.search(t))
         if cat == "server1_orgs":
             keep_fn = (lambda t: bool(INCLUDE_RE.search(t)) and not EXCLUDE_RE.search(t))
+        # 1. листинги разделов последовательно
+        jobs = []
         seen_tid = set()
         for section in sections:
             for tid, path in thread_pages(section).items():
-                if tid in seen_tid:
-                    continue
-                seen_tid.add(tid)
-                d = fetch_thread(path, keep_fn)
+                if tid not in seen_tid:
+                    seen_tid.add(tid)
+                    jobs.append((section, tid, path))
+        print(f"  {cat}: тредов на выборку — {len(jobs)}", flush=True)
+        # 2. треды параллельно
+        got = []
+        with ThreadPoolExecutor(max_workers=8) as pool:
+            futs = {pool.submit(fetch_thread, path, keep_fn): (section, path) for _s, _t, path in jobs}
+            for fut in as_completed(futs):
+                d = fut.result()
                 if d:
+                    section, path = futs[fut]
                     t = clean_title(d["title"])
-                    slug = path.split("/threads/")[1].split(".")[0]
+                    mm = re.search(r"threads/([a-z0-9\-]+)\.", path)
+                    slug = mm.group(1) if mm else ""
                     if cat == "server1_orgs":
                         for s, name in ORG_SLUG2NAME.items():
                             if name and slug.startswith(s) and name.lower() not in t.lower():
                                 t = f"{name} — {t}"
                                 break
-                    docs.append({"category": cat, "category_title": cat_title,
-                                 "title": t, "url": d["url"], "text": d["text"]})
-                time.sleep(0.35)
-        print(cat, len([x for x in docs if x["category"] == cat]), flush=True)
+                    got.append({"category": cat, "category_title": cat_title,
+                                "title": t, "url": d["url"], "text": d["text"]})
+        print(f"  {cat}: собрано {len(got)}", flush=True)
+        docs.extend(got)
+        if progress_cb:
+            progress_cb(cat, docs)
     return docs
 
 
 def norm_title(t):
     return re.sub(r"[^a-zа-я0-9]", "", t.lower())[:60]
+
+
+def git_checkpoint(kb, msg):
+    with open("kb_data.json", "w", encoding="utf-8") as f:
+        json.dump(kb, f, ensure_ascii=False, indent=1)
+    import subprocess
+    token = os.environ.get("GH_TOKEN", "")
+    url = f"https://x-access-token:{token}@github.com/tim-1207medov/matrp-assistant.git"
+    subprocess.run(["git", "add", "kb_data.json"], check=False)
+    subprocess.run(["git", "-c", "user.name=alice-bot", "-c", "user.email=alice@bot.local",
+                    "commit", "-m", msg], check=False, capture_output=True)
+    subprocess.run(["git", "push", url, "HEAD:main"], check=False, capture_output=True)
+    print("  чекпоинт в GitHub:", len(kb), "статей", flush=True)
 
 
 if __name__ == "__main__":
@@ -199,28 +275,26 @@ if __name__ == "__main__":
     have_urls = {d.get("url") for d in existing}
     have_titles = {norm_title(d["title"]) for d in existing}
 
-    print("Скачиваю базу знаний support.matrp.ru...")
+    print("Скачиваю базу знаний support.matrp.ru...", flush=True)
     try:
         fresh = collect_kb()
-        print("  получено:", len(fresh))
-        # обновляем только новые URL: существующие статьи не трогаем
+        added = 0
         for d in fresh:
             if d["url"] not in have_urls and norm_title(d["title"]) not in have_titles:
                 existing.append(d)
                 have_urls.add(d["url"])
                 have_titles.add(norm_title(d["title"]))
-        print("  новых с support:", len(existing) - sum(1 for _ in existing) if False else "")
+                added += 1
+        print("  новых с support:", added, flush=True)
     except Exception as e:
-        print("  support недоступен, оставляем как есть:", repr(e)[:120])
+        print("  support недоступен, оставляем как есть:", repr(e)[:120], flush=True)
 
-    print("Скачиваю разделы форума...")
-    n_before = len(existing)
-    for d in collect_forum_sections():
+    print("Скачиваю разделы форума...", flush=True)
+    for d in collect_forum_sections(progress_cb=lambda cat, docs: None):
         if d["url"] not in have_urls and norm_title(d["title"]) not in have_titles:
             existing.append(d)
             have_urls.add(d["url"])
             have_titles.add(norm_title(d["title"]))
 
-    with open(out, "w", encoding="utf-8") as f:
-        json.dump(existing, f, ensure_ascii=False, indent=1)
+    git_checkpoint(existing, "kb_data.json: добавлены статьи со всех официальных разделов форума")
     print("Готово:", len(existing), "статей ->", out)
