@@ -1162,6 +1162,60 @@ def extract_clauses(text, nums, arts):
     return out
 
 
+Q_WORDS = {"где", "как", "что", "кто", "когда", "почему", "зачем", "какой",
+           "какая", "какое", "какие", "сколько", "можно", "ли", "это", "надо"}
+
+
+def qa_section(q, limit=600):
+    """Если вопрос дословно совпадает с заголовком-вопросом внутри статьи
+    («Где прокачать скиллы?») — отвечаем блоком текста сразу после этого
+    заголовка. Это точнее общего поиска, который может отрезать нужную часть.
+    """
+    qt = [t for t in tokenize(q) if t not in Q_WORDS and len(t) >= 3]
+    if len(qt) < 2:
+        return None
+    qset = set(qt)
+    best = None
+    for d in KB.docs:
+        lines = d["text"].split("\n")
+        for i, ln in enumerate(lines):
+            st = ln.strip()
+            if not (st.endswith("?") and len(st) <= 70):
+                continue
+            tt = set(t for t in tokenize(st) if t not in Q_WORDS)
+            if not tt or len(tt) > 7:
+                continue
+            if not all(any(token_in(t, {h}) for h in tt) for t in qt):
+                continue
+            if len(tt - qset) > 1:
+                continue
+            best = (d, i)
+            break
+        if best:
+            break
+    if not best:
+        return None
+    d, i = best
+    block = []
+    for ln in d["text"].split("\n")[i + 1:]:
+        st = ln.strip()
+        if st.endswith("?") and len(st) <= 70:
+            break
+        block.append(ln)
+    body = " ".join(x.strip() for x in block if x.strip())
+    if not body:
+        return None
+    body = re.sub(r"\[(https?://[^\]\s)]+)\]", "", body)
+    body = re.sub(r"\((https?://[^\)\s]+)\)", "", body)
+    body = re.sub(r"\[([^\[\]\s]{1,30})\]", r"\1", body)
+    body = re.sub(r"\s+([.,;:!?])", r"\1", body)
+    body = re.sub(r"  +", " ", body)
+    if len(body) > limit:
+        body = body[:limit].rsplit(" ", 1)[0] + "…"
+    return (f"📖 {d['category_title']} — {d['title']}\n\n{body}\n\n"
+            f"Источник: {d['url']}")
+
+
 def answer_for(q):
     """Чистая функция: возвращает (текст, доп_кнопки) или None, если не нашла."""
     # 1) прямое определение термина (МГ, ПГ, ООС, деморган и т. п.)
@@ -1339,6 +1393,9 @@ def answer_for(q):
     nav = nav_answer(q)
     if nav:
         return nav, menu_btn()
+    qa = qa_section(q)
+    if qa:
+        return qa, menu_btn()
     rmatch = re.search(r"\bс\s+([а-яё]+)\s+на\s+([а-яё]+)", q, re.I)
     rank_block_txt = None
     if org and rmatch:
