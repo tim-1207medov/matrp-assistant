@@ -155,6 +155,9 @@ SYNONYMS.update({
     "виртов": "вирты вирт вирты игровая валюта",
     "скока": "сколько",
     "када": "когда",
+    "скилы": "скиллы",
+    "скилл": "скиллы",
+    "скиллов": "скиллы",
     "качаться": "качаться прокачка уровень",
     "прокачка": "прокачка уровень навык",
     "ачивка": "ачивка достижение",
@@ -421,7 +424,7 @@ class KnowledgeBase:
             })
         return out
 
-    def search(self, query, top_k=5, org_titles=None):
+    def search(self, query, top_k=5, org_titles=None, srv_prefer=None, srv_strict=False):
         qt = query_tokens(query)
         if not qt:
             return []
@@ -440,8 +443,11 @@ class KnowledgeBase:
             if not matched and title_overlap < 0.34:
                 continue
             matched_own = [t for t in matched if t in orig_tokens]
-            matched_syn = [t for t in matched if t not in orig_tokens]
-            strong = [t for t in matched_own if len(t) >= 4 or t in ABBR_TOKENS]
+            # головной синоним от введённого слова («каптить» → «капт») считаем своим
+            _extra = {SYN_HEAD[t] for t in matched_own if t in SYN_HEAD}
+            own_tokens = set(matched_own) | (_extra & set(matched))
+            matched_syn = [t for t in matched if t not in own_tokens]
+            strong = [t for t in own_tokens if len(t) >= 4 or t in ABBR_TOKENS]
             if not strong and title_overlap >= 0.34:
                 strong = ["", "", "", ""]
             w_own = sum(min(self.idf.get(t, 1.0), 9.0) for t in strong)
@@ -472,7 +478,11 @@ class KnowledgeBase:
             # название статьи целиком покрывает смысл запроса («Бизнесы», «Таксист»)
             if title_tokens and len(title_tokens) >= 1 and \
                     sum(1 for t in title_tokens if token_in(t, set(uniq))) / len(title_tokens) >= 0.8:
-                score += 10
+                # «Капты», «Бизнесы» — запрос целиком совпадает с названием статьи:
+                # полный бонус. Иначе бонус пропорционален доле запроса в названии,
+                # иначе короткий заголовок «ОПГ» перекрывал «обязанности заместителей ОПГ»
+                _cov = sum(1 for t in title_tokens if token_in(t, orig_tokens)) / max(len(orig_tokens), 1)
+                score += 10 if len(orig_tokens) <= len(title_tokens) + 1 else 10 * min(1.0, _cov)
             # название начинается с искомого концепта («Клубы: …», «Зелёные зоны …»)
             _skip_pref = ("информа", "важно", "открыто", "закрыто", "матрешк", "rp")
             first_tok = None
@@ -490,9 +500,19 @@ class KnowledgeBase:
             elif title_overlap >= 0.34:
                 score += max(0.7 * sum(min(self.idf.get(t, 1.0), 9.0)
                                        for t in uniq if token_in(t, title_tokens)), 4)
-            cover = (len(matched_own) + len(matched_syn)) / max(len(uniq), 1)
+            # доля именно пользовательских токенов запроса (синонимы не раздувают cover)
+            cover = len(own_tokens & set(matched)) / max(len(orig_tokens), 1)
             score *= 0.6 + 0.4 * cover
             score /= 1.0 + len(c["text"]) / 3000.0
+            # статьи организаций другого сервера: при явном «сервер N» другие
+            # серверы исключаем, без номера — сильно занижаем (правила совпадают,
+            # но отвечать случайным сервером было неверно)
+            if srv_prefer is not None:
+                _sm = re.match(r"server(\d+)_orgs", c["category"])
+                if _sm and int(_sm.group(1)) != srv_prefer:
+                    if srv_strict:
+                        continue
+                    score *= 0.15
             if os.environ.get("KB_DEBUG"):
                 print(f"  DBG {score:7.2f} | {c['title'][:38]:40s} | own={w_own:.1f} syn={w_syn:.1f} "
                       f"cov={cover:.2f} to={title_overlap:.2f} first={first_tok} len={len(c['text'])}")
@@ -518,6 +538,13 @@ class KnowledgeBase:
                 break
         return "\n\n".join(parts)
 
+
+SYN_HEAD = {}
+for _k, _v in SYNONYMS.items():
+    _kt = tokenize(_k)
+    _vt = tokenize(_v)
+    if _kt and _vt:
+        SYN_HEAD.setdefault(_kt[0], _vt[0])
 
 KB = KnowledgeBase(DATA_FILE)
 GLOSSARY_DOC_INDEX = next((i for i, d in enumerate(KB.docs)
@@ -1037,7 +1064,8 @@ def on_callback(call):
             bot.answer_callback_query(call.id)
             return
         bot.answer_callback_query(call.id)
-    except Exception:
+    except Exception as e:
+        print("Ошибка колбэка", data, repr(e), flush=True)
         try:
             bot.answer_callback_query(call.id)
         except Exception:
@@ -1087,6 +1115,7 @@ ROUTES = [
     (re.compile(r"вступ.{0,20}(полиц|фрак|армия|больниц|правительств|сгб|мчс|гтрк)"), "вступление во фракцию"),
     (re.compile(r"жалоб.*лидер|лидер.*жалоб"), "жалобы на лидеров"),
     (re.compile(r"обжаловать|обжалование|снять наказание|как вернуть"), "обжалования наказаний"),
+    (re.compile(r"правила?\s+сервер\w*"), "общие правила серверов"),
     (re.compile(r"жалоб"), "жалобы на игроков"),
 ]
 
@@ -1362,9 +1391,48 @@ def parse_refs(q):
     return sorted(set(nums), key=lambda x: (-len(x), x)), sorted({int(a) for a in arts})
 
 
-def extract_clauses(text, nums, arts):
-    """Ищет в тексте статьи конкретные пункты (1.2) и статьи («Статья 2»)."""
+SECTION_RE = re.compile(
+    r"^\s*(?:уголовн\w*\s*кодекс|кодекс\s+об\s+административ\w*|федеральн\w*\s*постановлен\w*|"
+    r"ук\s*рф\b|ук\b|коап\b|крап\b|фп\b)", re.I)
+
+
+def _code_of(hdr_line):
+    l = hdr_line.lower()
+    if "административ" in l or "коап" in l or "крап" in l:
+        return "коап"
+    if "федерал" in l or "постановлен" in l:
+        return "фп"
+    return "ук"
+
+
+def _section_starts(lines):
+    """Позиции разделов УК/КОАП/ФП внутри сводного текста законодательства."""
+    starts = []
+    for i, ln in enumerate(lines):
+        s = ln.strip()
+        low = s.lower()
+        if len(s) <= 40 and (SECTION_RE.match(s) or low.startswith(("ук ", "укрф", "коап", "крап", "фп"))):
+            starts.append((i, _code_of(s)))
+    return starts
+
+
+def extract_clauses(text, nums, arts, code=None):
+    """Ищет в тексте статьи конкретные пункты (1.2) и статьи («Статья 2»).
+    code: если в вопросе назван конкретный код (ук/коап/фп), в сводных текстах
+    берём только совпадения из его раздела — иначе «КОАП 1.3» отвечал УК-шным пунктом."""
     lines = text.split("\n")
+    secs = _section_starts(lines) if code else []
+
+    def _sec_ok(i):
+        if not secs:
+            return True
+        cur = None
+        for si, s_code in secs:
+            if si <= i:
+                cur = s_code
+            else:
+                break
+        return cur == code
     out = []
     for num in nums:
         head = num + "."
@@ -1380,6 +1448,8 @@ def extract_clauses(text, nums, arts):
                     hdr = s
                     continue
                 if not s.startswith(head):
+                    continue
+                if code and not _sec_ok(i):
                     continue
                 block = [ln]
                 j = i + 1
@@ -1415,6 +1485,8 @@ def extract_clauses(text, nums, arts):
             s = ln.strip()
             if not s.startswith(head):
                 continue
+            if code and not _sec_ok(i):
+                continue
             block = [ln]
             j = i + 1
             while j < len(lines):
@@ -1430,7 +1502,7 @@ def extract_clauses(text, nums, arts):
             break
     for an in arts:
         for i, ln in enumerate(lines):
-            if re.match(rf"^Статья\s+{an}\b", ln.strip(), re.I):
+            if re.match(rf"^Статья\s+{an}\b", ln.strip(), re.I) and (not code or _sec_ok(i)):
                 block = [ln]
                 j = i + 1
                 while j < len(lines):
@@ -1521,6 +1593,20 @@ def answer_for(q):
         lines.append(f"Источник: {KB.docs[GLOSSARY_DOC_INDEX]['url']}")
         return "\n".join(lines), None
 
+    # номер сервера в вопросе («система повышения в мчс сервера 5», «в полиции #5»)
+    srv_m = re.search(r"(?:сервер[а-яё]*\s*)[#№]?\s*(\d{1,2})\b|[#№]\s*(\d{1,2})\b", q.lower())
+    srv_num = None
+    if srv_m:
+        try:
+            cand = int(srv_m.group(1) or srv_m.group(2))
+            if 1 <= cand <= 34:
+                srv_num = cand
+        except ValueError:
+            pass
+    # сервер не назван — приоритет статьям Сервера #1 (правила организаций
+    # на всех серверах совпадают, отвечать случайным сервером было неверно)
+    srv_prefer = srv_num if srv_num else 1
+
     # 2) запрос с номером пункта/статьи («УК пункт 1.2», «статья 3»)
     nums, arts = parse_refs(q)
     if nums or arts:
@@ -1529,6 +1615,8 @@ def answer_for(q):
         rest = re.sub(r"\d+(?:\.\d+)*", " ", rest)
         rest_q = " ".join(w for w in rest.split() if w not in STOPWORDS and len(w) >= 2)
         cands, titled = [], False
+        codes = {mm.group(1) for mm in re.finditer(r"\b(ук|коап|фп)\b", q.lower())}
+        the_code = next(iter(codes)) if len(codes) == 1 else None
         if rest_q:
             tokens = tokenize(rest_q)
             scored = []
@@ -1537,10 +1625,25 @@ def answer_for(q):
                 sc = sum(2 for t in tokens if token_in(t, tt))
                 if sc:
                     scored.append((sc, di))
-            scored.sort(key=lambda x: (-x[0], x[1]))
+
+            def _srv_pen(di):
+                cm = re.match(r"server(\d+)_orgs", KB.docs[di]["category"])
+                return 1 if cm and int(cm.group(1)) != srv_prefer else 0
+
+            scored.sort(key=lambda x: (-x[0], _srv_pen(x[1]), x[1]))
             if scored:
                 titled = True
-                cands = [KB.docs[di] for _s, di in scored[:4]]
+                # «коап 1.3» — сначала документы именно этого кода (УК/КОАП/ФП),
+                # сводное «Законодательство УК, КОАП и ФП» — запасной вариант
+                spec, other = [], []
+                for _s, di in scored:
+                    tl = KB.docs[di]["title"].lower()
+                    if the_code and the_code in tl and not any(
+                            c in tl for c in ("ук", "коап", "фп") if c != the_code):
+                        spec.append(KB.docs[di])
+                    else:
+                        other.append(KB.docs[di])
+                cands = (spec + other)[:4]
         if not cands:
             ri = route_doc(q)
             if ri is not None:
@@ -1555,7 +1658,7 @@ def answer_for(q):
         for d0 in cands[:4]:
             if found_any:
                 break
-            found = extract_clauses(d0["text"], nums, arts)
+            found = extract_clauses(d0["text"], nums, arts, code=the_code)
             if not found:
                 continue
             found_any = True
@@ -1603,7 +1706,7 @@ def answer_for(q):
         # не нашлось в кандидатах — ищем по всей базе
         hits = []
         for d0 in KB.docs:
-            for kind, num, body in extract_clauses(d0["text"], nums, arts):
+            for kind, num, body in extract_clauses(d0["text"], nums, arts, code=the_code):
                 hits.append((d0, kind, num, body))
         uniq = []
         for d0, kind, num, body in hits:
@@ -1645,14 +1748,36 @@ def answer_for(q):
     if org and org != "нелегальных структур" and any(
             k in org.lower() for k in ("оффник", "кавказ", "тамбов")):
         org_titles.append("нелегальных структур")
+    # «обязанности лидера ОПГ» — про лидеров вообще; статьи «Правила и обязанности
+    # лидеров» не содержат слов «нелегальных структур», поэтому фильтр снимаем
+    if org == "нелегальных структур":
+        org_titles = None
     # «что такое мороз у ОПГ», «что такое ПТС в полиции» — ищем суть без уточнения
     q_eff = re.sub(
         r"\s+(?:у|в)\s+(?:опг|армии|полиции|мчс|сгб|гтрк|правительстве|больнице|"
         r"оффники|кавказск\w*|тамбовс?к\w*|нелегальн\w*|организации)\b\s*$",
         "", q, flags=re.I)
-    results = KB.search(q_eff, org_titles=org_titles) if org else KB.search(q_eff)
-    if org and not results:
-        results = KB.search(q_eff)
+    attempts = []
+    if org:
+        attempts.append(("org", srv_num if srv_num else 1))
+        if srv_num:
+            attempts.append(("org", 1))
+        attempts.append((None, 1))
+    elif srv_num:
+        attempts = [(None, srv_num), (None, 1)]
+    else:
+        attempts = [(None, 1)]
+    results = []
+    for _ot, _pref in attempts:
+        _kw = {}
+        if _ot:
+            _kw["org_titles"] = org_titles
+        if _pref is not None:
+            _kw["srv_prefer"] = _pref
+            _kw["srv_strict"] = bool(srv_num)
+        results = KB.search(q_eff, **_kw)
+        if results:
+            break
     if not results:
         lst = org_list_answer(q)
         if lst:
