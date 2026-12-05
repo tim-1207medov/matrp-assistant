@@ -630,6 +630,7 @@ WELCOME = (
     "• и много всего остального про игру\n\n"
     "Просто напиши свой вопрос текстом — например: «что такое мг» или «как подать жалобу». "
     "Или выбери раздел в меню 👇\n\n"
+    "📝 Хочешь подать заявку на пост — жми «📝 Подать заявку» в меню или напиши /apply.\n"
     "🌐 В меню есть список всех серверов (#1–#34): у каждого — свой раздел организаций.\n"
     "Меню команд — по кнопке ☰ рядом с полем ввода."
 )
@@ -650,6 +651,7 @@ def rules_hub_keyboard():
 def main_menu_keyboard():
     kb = types.InlineKeyboardMarkup(row_width=1)
     kb.add(types.InlineKeyboardButton("📜 Общие правила серверов", callback_data="rules_hub"))
+    kb.add(types.InlineKeyboardButton("📝 Подать заявку", callback_data="apply"))
     kb.add(types.InlineKeyboardButton("🌐 Серверы (#1–#34)", callback_data="servers"))
     kb.add(types.InlineKeyboardButton("❓ Как задать вопрос", callback_data="howto"))
     return kb
@@ -931,6 +933,12 @@ def on_callback(call):
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=rules_hub_keyboard())
             bot.answer_callback_query(call.id)
+            return
+        elif data == "apply":
+            bot.edit_message_text("📝 Заполняем заявку — вопрос за вопросом.",
+                                  call.message.chat.id, call.message.message_id)
+            bot.answer_callback_query(call.id)
+            apply_start(call.message.chat.id)
             return
         elif data == "howto":
             bot.edit_message_text(
@@ -1898,6 +1906,201 @@ def answer_for(q):
     return "\n\n".join(lines), kb_btn
 
 
+# ==== Заявки (мастер заполнения) ====
+
+APPS_CHANNEL_ID = os.environ.get("APPS_CHANNEL_ID", "").strip()
+APPLY_STATE = {}  # chat_id -> {"form": str, "step": int, "answers": [str|file_id]}
+
+
+def _esc(s):
+    return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+FORMS = {
+    "deputy": {
+        "title": "Заявка на пост заместителя лидера",
+        "questions": [
+            {"q": "Ваш Игровой Никнейм", "type": "text", "section": "IC ИНФОРМАЦИЯ"},
+            {"q": "Ваш игровой уровень (от 5+)", "type": "text"},
+            {"q": "Скриншот вашей статистики игрового аккаунта", "type": "photo",
+             "help": "Где найти: меню паузы → «Меню персонажа» (иконка под мини-картой) или команда /stats. "
+                     "На скрине должно быть видно: твой ник, уровень и вся статистика. "
+                     "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614389-"},
+            {"q": "Скриншот вашего военного билета", "type": "photo",
+             "help": "Где найти: радиальное меню (иконка под мини-картой) → «Показать военный билет», "
+                     "или команда /armybilet. Заскринь документ целиком. "
+                     "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614539-"},
+            {"q": "Скриншот истории наказаний", "type": "photo",
+             "help": "Где найти: меню паузы → «Администрация» → «История наказаний». "
+                     "На скрине должен быть весь список. "
+                     "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614563-"},
+            {"q": "Расскажите о себе (биография) — минимум 5 полноценных предложений", "type": "text"},
+            {"q": "Имелись ли варны / баны (если да, то за что)", "type": "text"},
+            {"q": "В какой организации состоите на данный момент (и должность)", "type": "text"},
+            {"q": "Готовы ли вы попасть в ОЧС фракций, если не отстоите 7 дней?", "type": "text"},
+            {"q": "Ваше Имя", "type": "text", "section": "OOC ИНФОРМАЦИЯ"},
+            {"q": "Ваш возраст", "type": "text"},
+            {"q": "Часовой пояс", "type": "text"},
+            {"q": "Почему именно Вы должны занять данный пост", "type": "text"},
+            {"q": "Были ли ранее заместителем на нашем проекте", "type": "text"},
+            {"q": "Страна и город проживания", "type": "text"},
+            {"q": "Ваш средний суточный онлайн", "type": "text"},
+            {"q": "Опыт игры в CRMP", "type": "text"},
+            {"q": "Ваши улучшения (минимум 5)", "type": "text"},
+            {"q": "Ссылка на вашу страничку ВК", "type": "text"},
+        ],
+    },
+}
+
+
+def tg_media_link(chat_id, message_id):
+    """Публичная ссылка на сообщение с фото (для канала-архива)."""
+    try:
+        username = bot.get_chat(chat_id).username
+        if username:
+            return f"https://t.me/{username}/{message_id}"
+    except Exception:
+        pass
+    cid = str(chat_id)
+    if cid.startswith("-100"):
+        return f"https://t.me/c/{cid[4:]}/{message_id}"
+    if cid.startswith("-"):
+        return f"https://t.me/c/{cid[1:]}/{message_id}"
+    return f"https://t.me/{cid}/{message_id}"
+
+
+def apply_start(chat_id):
+    APPLY_STATE[chat_id] = {"form": "deputy", "step": 0, "answers": []}
+    bot.send_message(
+        chat_id,
+        f"📝 Начинаем заявку «{FORMS['deputy']['title']}».\n\n"
+        "Я задам вопросы по одному — отвечай следующим сообщением.\n"
+        "На вопросы со скриншотами пришли фото (скриншот, а не файл).\n\n"
+        "Отменить в любой момент: /cancel")
+    apply_ask(chat_id)
+
+
+def apply_ask(chat_id):
+    st = APPLY_STATE.get(chat_id)
+    if not st:
+        return
+    qs = FORMS[st["form"]]["questions"]
+    i, q = st["step"], qs[st["step"]]
+    parts = [f"❓ Вопрос {i + 1} из {len(qs)}", "", q["q"] + ":"]
+    if q.get("help"):
+        parts += ["", "ℹ️ " + q["help"]]
+    parts += ["", "📎 Пришли скриншот следующим сообщением." if q["type"] == "photo"
+              else "✍️ Напиши ответ следующим сообщением."]
+    bot.send_message(chat_id, "\n".join(parts))
+
+
+def apply_advance(chat_id):
+    st = APPLY_STATE[chat_id]
+    st["step"] += 1
+    if st["step"] >= len(FORMS[st["form"]]["questions"]):
+        apply_finish(chat_id)
+    else:
+        apply_ask(chat_id)
+
+
+def apply_push_photo(channel_id, file_id, label):
+    try:
+        msg = bot.send_photo(channel_id, file_id, caption="📸 " + label)
+        return tg_media_link(channel_id, msg.message_id)
+    except Exception as e:
+        print("channel photo fail:", repr(e), flush=True)
+        return None
+
+
+def apply_finish(chat_id):
+    st = APPLY_STATE.pop(chat_id)
+    form = FORMS[st["form"]]
+    qs, answers = form["questions"], st["answers"]
+    photo_fids = []
+    lines = ["📝 <b>" + _esc(form["title"]) + "</b>", ""]
+    for q, a in zip(qs, answers):
+        if q.get("section"):
+            lines += ["", "━━ <b>" + _esc(q["section"]) + "</b> ━"]
+        if q["type"] == "photo":
+            label = q["q"]
+            link = apply_push_photo(APPS_CHANNEL_ID, a, label) if APPS_CHANNEL_ID else None
+            if link:
+                lines.append(f"📸 {_esc(label)}: <a href=\"{link}\">смотреть скриншот</a>")
+            else:
+                lines.append(f"📸 {_esc(label)}: прикреплено ниже")
+                photo_fids.append((a, label))
+        else:
+            lines.append(f"▫️ {_esc(q['q'])}: {_esc(a)}")
+    final = "\n".join(lines).replace("\n\n\n", "\n\n")
+    if len(final) > MAX_MESSAGE_LEN:
+        final = final[:MAX_MESSAGE_LEN - 1] + "…"
+    try:
+        bot.send_message(chat_id, final, parse_mode="HTML", disable_web_page_preview=True)
+    except Exception as e:
+        print("final msg fail:", repr(e), flush=True)
+        bot.send_message(chat_id, final[:MAX_MESSAGE_LEN])
+    if photo_fids:
+        try:
+            media = [types.InputMediaPhoto(fid, caption=("📸 " + cap)[:1024]) for fid, cap in photo_fids]
+            bot.send_media_group(chat_id, media)
+        except Exception as e:
+            print("send_media_group fail:", repr(e), flush=True)
+            for fid, cap in photo_fids:
+                try:
+                    bot.send_photo(chat_id, fid, caption="📸 " + cap)
+                except Exception:
+                    pass
+    bot.send_message(chat_id,
+                     "Заявка собрана ✅ Перешли её в чат/канал, куда подаёшь заявку "
+                     "(кнопка «Переслать» рядом с сообщением).\n\n"
+                     "Заполнить новую: /apply")
+    if APPS_CHANNEL_ID:
+        try:
+            bot.send_message(APPS_CHANNEL_ID, final, parse_mode="HTML", disable_web_page_preview=True)
+        except Exception as e:
+            print("channel final fail:", repr(e), flush=True)
+
+
+@bot.message_handler(commands=["apply"])
+def cmd_apply(message):
+    apply_start(message.chat.id)
+
+
+@bot.message_handler(commands=["cancel"])
+def cmd_cancel(message):
+    if message.chat.id in APPLY_STATE:
+        APPLY_STATE.pop(message.chat.id)
+        bot.send_message(message.chat.id, "Заявка отменена. Начать заново: /apply",
+                         reply_markup=main_menu_keyboard())
+    else:
+        bot.send_message(message.chat.id, "Нечего отменять — заявка сейчас не заполняется.")
+
+
+@bot.message_handler(commands=["id"])
+def cmd_id(message):
+    if message.chat.type in ("group", "supergroup", "channel"):
+        bot.reply_to(message, f"ID этого чата: <code>{message.chat.id}</code>", parse_mode="HTML")
+    else:
+        bot.reply_to(message,
+                     "Эта команда нужна в канале: добавь меня администратором в канал, "
+                     "пришли /id там — и пришли мне этот ID для настройки ссылок на скриншоты.")
+
+
+@bot.message_handler(content_types=["photo"])
+def on_photo(message):
+    st = APPLY_STATE.get(message.chat.id)
+    if not st:
+        bot.send_message(message.chat.id,
+                         "Фото принимаю только при заполнении заявки 📝 Начать: /apply")
+        return
+    q = FORMS[st["form"]]["questions"][st["step"]]
+    if q["type"] != "photo":
+        bot.send_message(message.chat.id, "На этот вопрос жду текст ✍️. Скриншоты пригодятся дальше.")
+        return
+    st["answers"].append(message.photo[-1].file_id)
+    apply_advance(message.chat.id)
+
+
 @bot.message_handler(content_types=["text"])
 def on_text(message):
     q = (message.text or "").strip()
@@ -1905,6 +2108,22 @@ def on_text(message):
         return
     q = q[:500]   # защита от подвешивания поиска очень длинным текстом
     q_low = q.lower().strip(" !.,-")
+    # активная заявка: любой текст — ответ на текущий вопрос (кроме отмены)
+    st = APPLY_STATE.get(message.chat.id)
+    if st:
+        if q.strip().lower() == "/cancel" or q_low == "отмена":
+            APPLY_STATE.pop(message.chat.id)
+            bot.send_message(message.chat.id, "Заявка отменена. Начать заново: /apply",
+                             reply_markup=main_menu_keyboard())
+            return
+        q_form = FORMS[st["form"]]["questions"][st["step"]]
+        if q_form["type"] == "photo":
+            bot.send_message(message.chat.id, "На этот вопрос нужен скриншот 📎 — пришли фото (или /cancel).")
+            return
+        if q.strip():
+            st["answers"].append(q.strip())
+            apply_advance(message.chat.id)
+        return
     # короткая болтовня — без поиска по базе
     if q_low in {"привет", "здравствуй", "здравствуйте", "ку", "хай", "hi", "hello", "салют", "йо", "прив"}:
         bot.send_message(message.chat.id,
@@ -1926,6 +2145,17 @@ def on_text(message):
                              "А вопросы по правилам пиши просто текстом, без слэша.",
                              reply_markup=main_menu_keyboard())
         return
+    if ("заявк" in q_low) and (len(q_low) <= 30):
+        trigger = q_low.startswith(("подать заявк", "заявк", "хочу заявк", "как заявк")) \
+            or ("пост" in q_low) or ("зам" in q_low) or ("лидер" in q_low)
+        if trigger:
+            kb = types.InlineKeyboardMarkup()
+            kb.add(types.InlineKeyboardButton("📝 Подать заявку", callback_data="apply"))
+            bot.send_message(message.chat.id,
+                             "📝 Могу помочь оформить заявку по форме — вопрос за вопросом, "
+                             "а в конце соберу готовый текст со скриншотами.",
+                             reply_markup=kb)
+            return
     try:
         print("Вопрос:", q[:100], flush=True)
         answer, extra_btn = answer_for(q)
@@ -1976,6 +2206,8 @@ def main():
         bot.set_my_commands([
             types.BotCommand("start", "Меню и разделы правил"),
             types.BotCommand("topics", "Все разделы базы знаний"),
+            types.BotCommand("apply", "Заполнить заявку на пост"),
+            types.BotCommand("cancel", "Отменить заполнение заявки"),
             types.BotCommand("ping", "Проверить, жив ли бот"),
         ])
         bot.set_chat_menu_button(menu_button=types.MenuButtonCommands())

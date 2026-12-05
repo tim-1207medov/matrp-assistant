@@ -7,13 +7,14 @@ on:
     branches: [main]
 permissions:
   actions: write
-concurrency:
-  group: tg-bot
-  cancel-in-progress: true
 jobs:
   run:
+    if: github.event_name != 'schedule'
     runs-on: ubuntu-latest
-    timeout-minutes: 12
+    timeout-minutes: 345
+    concurrency:
+      group: tg-bot
+      cancel-in-progress: true
     steps:
       - uses: actions/checkout@v4
       - name: Run bot and self-reschedule
@@ -24,7 +25,7 @@ jobs:
           pip install -q -r requirements.txt
           echo "Telegram API check: $(curl -s -o /dev/null -w '%{http_code}' "https://api.telegram.org/bot$TOKEN/getMe")"
           rc=0
-          timeout 540 python bot.py || rc=$?
+          timeout 19980 python bot.py || rc=$?
           echo "bot exit: $rc"
           if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
             curl -s -X POST \
@@ -33,6 +34,27 @@ jobs:
               "https://api.github.com/repos/${{ github.repository }}/actions/workflows/bot.yml/dispatches" \
               -d '{"ref":"main"}' || true
           else
-            echo "Bot crashed (rc=$rc) — waiting for the next cron run instead of self-dispatch."
+            echo "Bot crashed (rc=$rc) — the watchdog will restart it within ~5 minutes."
             exit 1
           fi
+
+  watchdog:
+    if: github.event_name == 'schedule'
+    runs-on: ubuntu-latest
+    steps:
+      - name: Wake the bot if it crashed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          LAST=$(gh api "repos/${{ github.repository }}/actions/workflows/bot.yml/runs?per_page=10" \
+            --jq '[.workflow_runs[] | select(.event != "schedule")][0] | (.status // "none") + ":" + (.conclusion // "none")')
+          echo "Last bot run: $LAST"
+          case "$LAST" in
+            in_progress:*|queued:*)
+              echo "Bot is alive — nothing to do." ;;
+            completed:failure|none:none)
+              echo "Bot crashed or never started — dispatching a new run."
+              gh api -X POST "repos/${{ github.repository }}/actions/workflows/bot.yml/dispatches" -f ref=main ;;
+            *)
+              echo "Bot ended cleanly — self-dispatch should handle it." ;;
+          esac
