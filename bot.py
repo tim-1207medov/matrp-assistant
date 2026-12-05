@@ -34,9 +34,12 @@ GEMINI_MODEL = os.environ.get("GEMINI_MODEL", "gemini-2.0-flash")
 DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "kb_data.json")
 MAX_MESSAGE_LEN = 3800
 
-# Основные разделы меню (в порядке показа)
+# Основные разделы меню (в порядке показа): главное меню — компактное
 MAIN_CATEGORIES = [
     ("server_rules", "📜 Общие правила серверов"),
+]
+# Разделы, собранные в хаб под кнопкой «Общие правила серверов»
+RULES_HUB_ITEMS = [
     ("gov_rules", "🏛 Правила для гос. организаций"),
     ("opg_rules", "🥊 Правила для ОПГ"),
     ("admin_rules", "👮 Правила для администрации"),
@@ -67,6 +70,7 @@ EXTRA_CATEGORIES = [
     ("character_appearance", "✂️ Внешность персонажа"),
     ("music", "🎧 Музыка"),
 ]
+ALL_CATEGORIES = MAIN_CATEGORIES + RULES_HUB_ITEMS + EXTRA_CATEGORIES
 
 # Жаргон и синонимы для поиска
 SYNONYMS = {
@@ -631,13 +635,22 @@ WELCOME = (
 )
 
 
-def main_menu_keyboard():
+def rules_hub_keyboard():
+    """Хаб под кнопкой «Общие правила серверов»: правила всех категорий + ссылки."""
     kb = types.InlineKeyboardMarkup(row_width=1)
-    for key, label in MAIN_CATEGORIES:
+    kb.add(types.InlineKeyboardButton("📜 Статьи общих правил серверов", callback_data="cat:server_rules"))
+    for key, label in RULES_HUB_ITEMS:
         kb.add(types.InlineKeyboardButton(label, callback_data=f"cat:{key}"))
-    kb.add(types.InlineKeyboardButton("🌐 Серверы (#1–#34)", callback_data="servers"))
     kb.add(types.InlineKeyboardButton("🔗 Форум и официальные сайты", callback_data="links"))
     kb.add(types.InlineKeyboardButton("📚 Другие разделы", callback_data="more_cats"))
+    kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
+    return kb
+
+
+def main_menu_keyboard():
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    kb.add(types.InlineKeyboardButton("📜 Общие правила серверов", callback_data="rules_hub"))
+    kb.add(types.InlineKeyboardButton("🌐 Серверы (#1–#34)", callback_data="servers"))
     kb.add(types.InlineKeyboardButton("❓ Как задать вопрос", callback_data="howto"))
     return kb
 
@@ -895,7 +908,7 @@ def cmd_start(message):
 @bot.message_handler(commands=["topics"])
 def cmd_topics(message):
     kb = types.InlineKeyboardMarkup(row_width=2)
-    for key, label in MAIN_CATEGORIES + EXTRA_CATEGORIES:
+    for key, label in ALL_CATEGORIES:
         kb.add(types.InlineKeyboardButton(label, callback_data=f"cat:{key}"))
     kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
     bot.send_message(message.chat.id, "Все разделы базы знаний:", reply_markup=kb)
@@ -913,6 +926,12 @@ def on_callback(call):
         if data == "menu":
             bot.edit_message_text(WELCOME, call.message.chat.id, call.message.message_id,
                                   reply_markup=main_menu_keyboard())
+        elif data == "rules_hub":
+            bot.edit_message_text("📜 Правила — выбери раздел:",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=rules_hub_keyboard())
+            bot.answer_callback_query(call.id)
+            return
         elif data == "howto":
             bot.edit_message_text(
                 "Напиши вопрос обычным текстом, любыми словами:\n"
@@ -964,7 +983,7 @@ def on_callback(call):
             if cat_key.startswith("server") and cat_key.endswith("_orgs"):
                 label = f"Организации Сервера #{cat_key[6:-5] if cat_key != 'server1_orgs' else '1'}"
             else:
-                label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
+                label = dict(ALL_CATEGORIES).get(cat_key, cat_key)
             bot.edit_message_text(f"Раздел «{label}». Выбери тему (страница {int(page) + 1}):",
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=cat_keyboard(cat_key, int(page)))
@@ -1046,7 +1065,7 @@ def on_callback(call):
         elif data.startswith("cat:"):
             cat_key = data[4:]
             docs = KB.by_cat.get(cat_key, [])
-            label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
+            label = dict(ALL_CATEGORIES).get(cat_key, cat_key)
             if cat_key == "server1_orgs" and docs:
                 bot.edit_message_text("🏢 Организации Сервера #1 — выбери группу:",
                                       call.message.chat.id, call.message.message_id,
