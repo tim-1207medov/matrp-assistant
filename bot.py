@@ -412,6 +412,7 @@ class KnowledgeBase:
                 "category": doc["category"],
                 "category_title": doc["category_title"],
                 "title": doc["title"],
+                "title_tok": set(tokenize(doc["title"])),
                 "url": doc["url"],
                 "text": ch,
                 "lines": ch_lines,
@@ -434,7 +435,7 @@ class KnowledgeBase:
             if org_titles and not any(t in c["title"] for t in org_titles):
                 continue
             matched = [t for t in uniq if token_in(t, c["tokset"])]
-            title_tokens = set(tokenize(c["title"]))
+            title_tokens = c.get("title_tok") or set(tokenize(c["title"]))
             title_overlap = sum(1 for t in orig_tokens if token_in(t, title_tokens)) / max(len(orig_tokens), 1)
             if not matched and title_overlap < 0.34:
                 continue
@@ -597,7 +598,7 @@ WELCOME = (
     "• и много всего остального про игру\n\n"
     "Просто напиши свой вопрос текстом — например: «что такое мг» или «как подать жалобу». "
     "Или выбери раздел в меню 👇\n\n"
-    "🌐 В меню есть список всех серверов (#1–#34) и ссылки на форум и сайт проекта.\n"
+    "🌐 В меню есть список всех серверов (#1–#34): у каждого — свой раздел организаций.\n"
     "Меню команд — по кнопке ☰ рядом с полем ввода."
 )
 
@@ -784,6 +785,8 @@ def orgs_menu_keyboard(server_n=1):
         kb.add(types.InlineKeyboardButton(f"📋 Прочее · {n_gen}", callback_data=f"org:general:{server_n}"))
     if server_n != 1:
         kb.add(types.InlineKeyboardButton("📋 Общие правила организаций", callback_data="orgs:1"))
+        kb.add(types.InlineKeyboardButton(f"📃 Все статьи (Сервер #{server_n})",
+                                          callback_data=f"catp:server{server_n}_orgs:0"))
     kb.add(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"))
     kb.add(types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
     return kb
@@ -807,7 +810,7 @@ def org_articles_keyboard(key, page=0, server_n=1):
             nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgp:{key}:{server_n}:{page + 1}"))
         kb.row(*nav)
     if server_n != 1 and key != "general":
-        kb.add(types.InlineKeyboardButton("📋 Общие правила этой организации", callback_data=f"orgc:{key}:{server_n}"))
+        kb.add(types.InlineKeyboardButton("📋 Общие правила этой организации", callback_data=f"orgc:{key}:{server_n}:0"))
     forum = ORG_FORUMS.get(server_n, {}).get(key)
     if forum:
         url = f"https://forum.matrp.ru/index.php?forums/{ORG_KEY2SLUG.get(key, 'policia')}.{forum}/"
@@ -817,7 +820,7 @@ def org_articles_keyboard(key, page=0, server_n=1):
     return kb
 
 
-def org_common_keyboard(key, page=0, back_cb=None):
+def org_common_keyboard(key, page=0, back_cb=None, server_n=1):
     """Общие (серверу #1) статьи организации — правила едины для всех серверов."""
     docs = org_docs_by_key(key, 1)
     pages = max(1, math.ceil(len(docs) / CAT_PAGE_SIZE))
@@ -830,10 +833,10 @@ def org_common_keyboard(key, page=0, back_cb=None):
     if pages > 1:
         nav = []
         if page > 0:
-            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"orgc:{key}:{page - 1}"))
+            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"orgc:{key}:{server_n}:{page - 1}"))
         nav.append(types.InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
         if page < pages - 1:
-            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgc:{key}:{page + 1}"))
+            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgc:{key}:{server_n}:{page + 1}"))
         kb.row(*nav)
     kb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data=(back_cb or "orgs:1")))
     return kb
@@ -890,7 +893,11 @@ def on_callback(call):
             bot.edit_message_text("🌐 Выбери сервер:", call.message.chat.id,
                                   call.message.message_id, reply_markup=servers_keyboard())
         elif data.startswith("srv:"):
-            n = int(data[4:])
+            try:
+                n = max(1, min(34, int(data[4:])))
+            except ValueError:
+                bot.answer_callback_query(call.id)
+                return
             text, kb = server_card(n)
             bot.edit_message_text(text, call.message.chat.id, call.message.message_id,
                                   reply_markup=kb, disable_web_page_preview=True)
@@ -913,7 +920,10 @@ def on_callback(call):
         elif data.startswith("catp:"):
             _, cat_key, page = data.split(":", 2)
             docs = KB.by_cat.get(cat_key, [])
-            label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
+            if cat_key.startswith("server") and cat_key.endswith("_orgs"):
+                label = f"Организации Сервера #{cat_key[6:-5] if cat_key != 'server1_orgs' else '1'}"
+            else:
+                label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
             bot.edit_message_text(f"Раздел «{label}». Выбери тему (страница {int(page) + 1}):",
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=cat_keyboard(cat_key, int(page)))
@@ -952,8 +962,12 @@ def on_callback(call):
         elif data.startswith("orgp:"):
             parts = data[5:].split(":")
             okey = parts[0]
-            server_n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
-            opage = int(parts[2]) if len(parts) > 2 and parts[2].lstrip('-').isdigit() else int(parts[1]) if len(parts) > 1 and parts[1].lstrip('-').isdigit() else 0
+            if len(parts) >= 3 and parts[1].isdigit() and parts[2].lstrip('-').isdigit():
+                server_n, opage = int(parts[1]), int(parts[2])
+            elif len(parts) == 2 and parts[1].lstrip('-').isdigit():
+                server_n, opage = 1, int(parts[1])   # старый формат orgp:key:page
+            else:
+                server_n, opage = 1, 0
             server_n = max(1, min(34, server_n))
             label = ORG_LABELS.get(okey, "📋 Прочее")
             bot.edit_message_text(f"{label} (Сервер #{server_n}) — выбери тему (страница {max(0, opage) + 1}):",
@@ -962,14 +976,19 @@ def on_callback(call):
         elif data.startswith("orgc:"):
             parts = data[5:].split(":")
             okey = parts[0]
-            server_n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
-            opage = int(parts[2]) if len(parts) > 2 and parts[2].lstrip('-').isdigit() else int(parts[1]) if len(parts) > 1 and parts[1].lstrip('-').isdigit() else 0
+            if len(parts) >= 3 and parts[1].isdigit() and parts[2].lstrip('-').isdigit():
+                server_n, opage = int(parts[1]), int(parts[2])
+            elif len(parts) == 2 and parts[1].lstrip('-').isdigit():
+                server_n, opage = 1, int(parts[1])
+            else:
+                server_n, opage = 1, 0
             server_n = max(1, min(34, server_n))
             label = ORG_LABELS.get(okey, "📋 Прочее")
             bot.edit_message_text(f"{label} — общие правила (актуальны для всех серверов):",
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=org_common_keyboard(okey, max(0, opage),
-                                                                   back_cb=f"org:{okey}:{server_n}"))
+                                                                   back_cb=f"org:{okey}:{server_n}",
+                                                                   server_n=server_n))
         elif data.startswith("cat:"):
             cat_key = data[4:]
             docs = KB.by_cat.get(cat_key, [])
@@ -1007,9 +1026,24 @@ def send_doc(chat_id, di):
         return
     d = KB.docs[di]
     text = f"📖 {d['category_title']} — {d['title']}\n\n{d['text']}\n\nИсточник: {d['url']}"
-    for i in range(0, len(text), MAX_MESSAGE_LEN):
-        bot.send_message(chat_id, text[i:i + MAX_MESSAGE_LEN],
-                         disable_web_page_preview=True)
+    if len(text) <= MAX_MESSAGE_LEN:
+        bot.send_message(chat_id, text, disable_web_page_preview=True)
+        return
+    # режем по границе строки, чтобы не рвать предложения посередине
+    parts, buf = [], ""
+    for ln in text.split("\n"):
+        while len(ln) > MAX_MESSAGE_LEN:
+            parts.append(ln[:MAX_MESSAGE_LEN])
+            ln = ln[MAX_MESSAGE_LEN:]
+        if len(buf) + len(ln) + 1 > MAX_MESSAGE_LEN:
+            parts.append(buf)
+            buf = ln
+        else:
+            buf = f"{buf}\n{ln}" if buf else ln
+    if buf:
+        parts.append(buf)
+    for p in parts:
+        bot.send_message(chat_id, p, disable_web_page_preview=True)
 
 
 # ---------------- ОТВЕТ НА ВОПРОС ----------------
@@ -1594,6 +1628,15 @@ def answer_for(q):
     if org and not results:
         results = KB.search(q_eff)
     if not results:
+        lst = org_list_answer(q)
+        if lst:
+            return lst, menu_btn()
+        nav = nav_answer(q)
+        if nav:
+            return nav, menu_btn()
+        qa = qa_section(q)
+        if qa:
+            return qa, menu_btn()
         sug = suggest_by_title(q)
         if sug:
             lines = ["В правилах прямого ответа не нашла — возможно, это в одном из разделов:"]
@@ -1669,6 +1712,7 @@ def on_text(message):
     q = (message.text or "").strip()
     if not q:
         return
+    q = q[:500]   # защита от подвешивания поиска очень длинным текстом
     try:
         print("Вопрос:", q[:100], flush=True)
         answer, extra_btn = answer_for(q)
