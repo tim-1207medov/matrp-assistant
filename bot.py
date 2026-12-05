@@ -597,6 +597,7 @@ WELCOME = (
     "• и много всего остального про игру\n\n"
     "Просто напиши свой вопрос текстом — например: «что такое мг» или «как подать жалобу». "
     "Или выбери раздел в меню 👇\n\n"
+    "🌐 В меню есть список всех серверов (#1–#34) и ссылки на форум и сайт проекта.\n"
     "Меню команд — по кнопке ☰ рядом с полем ввода."
 )
 
@@ -605,19 +606,79 @@ def main_menu_keyboard():
     kb = types.InlineKeyboardMarkup(row_width=1)
     for key, label in MAIN_CATEGORIES:
         kb.add(types.InlineKeyboardButton(label, callback_data=f"cat:{key}"))
+    kb.add(types.InlineKeyboardButton("🌐 Серверы (#1–#34)", callback_data="servers"))
+    kb.add(types.InlineKeyboardButton("🔗 Форум и официальные сайты", callback_data="links"))
     kb.add(types.InlineKeyboardButton("📚 Другие разделы", callback_data="more_cats"))
     kb.add(types.InlineKeyboardButton("❓ Как задать вопрос", callback_data="howto"))
     return kb
 
 
-def cat_keyboard(cat_key):
-    kb = types.InlineKeyboardMarkup(row_width=2)
+FORUM_URL = "https://forum.matrp.ru/"
+SITE_URL = "https://matrp.com/"
+SUPPORT_URL = "https://support.matrp.ru/"
+
+
+CAT_PAGE_SIZE = 60  # Telegram не даёт больше 100 кнопок на клавиатуру
+
+
+def cat_keyboard(cat_key, page=0):
     docs = KB.by_cat.get(cat_key, [])
-    for di in docs:
+    pages = max(1, math.ceil(len(docs) / CAT_PAGE_SIZE))
+    page = max(0, min(page, pages - 1))
+    chunk = docs[page * CAT_PAGE_SIZE:(page + 1) * CAT_PAGE_SIZE]
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for di in chunk:
         d = KB.docs[di]
         kb.add(types.InlineKeyboardButton(clip(d["title"], 58), callback_data=f"art:{di}"))
+    nav = []
+    if pages > 1:
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"catp:{cat_key}:{page - 1}"))
+        nav.append(types.InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
+        if page < pages - 1:
+            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"catp:{cat_key}:{page + 1}"))
+    if nav:
+        kb.row(*nav)
     kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
     return kb
+
+
+SRV_COUNT = 34
+
+
+def servers_keyboard():
+    kb = types.InlineKeyboardMarkup()
+    row = []
+    for n in range(1, SRV_COUNT + 1):
+        row.append(types.InlineKeyboardButton(f"#{n}", callback_data=f"srv:{n}"))
+        if len(row) == 6:
+            kb.row(*row)
+            row = []
+    if row:
+        kb.row(*row)
+    kb.row(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
+    return kb
+
+
+def server_card(n):
+    text = (
+        f"🌐 Сервер #{n} — Matreshka RP\n\n"
+        "Общие правила одинаковы для всех серверов. Полезные разделы:\n"
+        "• 📜 Общие правила серверов\n"
+        "• 📩 Правила подачи жалоб\n"
+        "• 🎖 Фракции и 🏛 Гос. организации\n\n"
+        "Форум и сайт откроются кнопками ниже — там гайды, обсуждения, "
+        "набор в организации и статус серверов."
+    )
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    kb.add(types.InlineKeyboardButton("📜 Общие правила серверов", callback_data="cat:server_rules"))
+    if n == 1:
+        kb.add(types.InlineKeyboardButton("🏢 Организации Сервера #1", callback_data="cat:server1_orgs"))
+    kb.add(types.InlineKeyboardButton("💬 Открыть форум", url=FORUM_URL))
+    kb.add(types.InlineKeyboardButton("🖥 Открыть сайт", url=SITE_URL))
+    kb.row(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"),
+           types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
+    return text, kb
 
 
 def clip(text, n):
@@ -667,6 +728,37 @@ def on_callback(call):
             kb.add(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
             bot.edit_message_text("Другие разделы базы знаний:", call.message.chat.id,
                                   call.message.message_id, reply_markup=kb)
+        elif data == "servers":
+            bot.edit_message_text("🌐 Выбери сервер:", call.message.chat.id,
+                                  call.message.message_id, reply_markup=servers_keyboard())
+        elif data.startswith("srv:"):
+            n = int(data[4:])
+            text, kb = server_card(n)
+            bot.edit_message_text(text, call.message.chat.id, call.message.message_id,
+                                  reply_markup=kb, disable_web_page_preview=True)
+        elif data == "links":
+            kb = types.InlineKeyboardMarkup(row_width=1)
+            kb.add(types.InlineKeyboardButton("💬 Форум Matreshka RP", url=FORUM_URL))
+            kb.add(types.InlineKeyboardButton("📖 База знаний (официальные правила)", url=SUPPORT_URL))
+            kb.add(types.InlineKeyboardButton("🖥 Сайт Matreshka RP", url=SITE_URL))
+            kb.row(types.InlineKeyboardButton("⬅️ В меню", callback_data="menu"))
+            bot.edit_message_text(
+                "🔗 Официальные ресурсы Matreshka RP:\n\n"
+                "• Форум — обсуждения, гайды, набор в организации\n"
+                "• База знаний — официальные правила и статьи\n"
+                "• Сайт — регистрация и информация о проекте",
+                call.message.chat.id, call.message.message_id,
+                reply_markup=kb, disable_web_page_preview=True)
+        elif data == "noop":
+            bot.answer_callback_query(call.id)
+            return
+        elif data.startswith("catp:"):
+            _, cat_key, page = data.split(":", 2)
+            docs = KB.by_cat.get(cat_key, [])
+            label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
+            bot.edit_message_text(f"Раздел «{label}». Выбери тему (страница {int(page) + 1}):",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=cat_keyboard(cat_key, int(page)))
         elif data.startswith("cat:"):
             cat_key = data[4:]
             docs = KB.by_cat.get(cat_key, [])
@@ -676,7 +768,7 @@ def on_callback(call):
                                       call.message.message_id, reply_markup=main_menu_keyboard())
                 return
             bot.edit_message_text(f"Раздел «{label}». Выбери тему:", call.message.chat.id,
-                                  call.message.message_id, reply_markup=cat_keyboard(cat_key))
+                                  call.message.message_id, reply_markup=cat_keyboard(cat_key, 0))
         elif data.startswith("art:"):
             di = int(data[4:])
             send_doc(call.message.chat.id, di)
