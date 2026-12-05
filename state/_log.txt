@@ -2,3 +2,4 @@
 2026-12-05 19:07:49 draft_restored {"chat": "7529888520"}
 2026-12-05 19:13:37 cmd_apply {"chat": 7529888520}
 2026-12-05 19:14:32 handler_error {"fn": "on_text", "err": "Traceback (most recent call last):\n  File \"/home/runner/work/matrp-assistant/matrp-assistant/bot.py\", line 2092, in wrapper\n    return fn(message, *a, **k)\n  File \"/home/runner/work/matrp-assistant/matrp-assistant/bot.py\", line 3024, in on_text\n    save_state_async(chat_id)\n                     ^^^^^^^\nNameError: name 'chat_id' is not defined\n"}
+2026-12-05 19:21:16 bot_start {"articles": 1316}
