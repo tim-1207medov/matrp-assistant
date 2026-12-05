@@ -11,3 +11,4 @@
 2026-12-05 19:24:31 state_saved {"step": 1, "waiting": null, "photos": 0}
 2026-12-05 19:24:37 state_saved {"step": 2, "waiting": null, "photos": 0}
 2026-12-05 19:32:38 bot_start {"articles": 1316}
+2026-12-05 19:32:42 draft_restored {"chat": "7529888520"}
