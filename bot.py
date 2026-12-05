@@ -934,8 +934,25 @@ def on_callback(call):
                                   reply_markup=rules_hub_keyboard())
             bot.answer_callback_query(call.id)
             return
+        elif data == "no_form":
+            APPLY_STATE.pop(call.message.chat.id, None)
+            bot.edit_message_text("Хорошо! Задавай вопрос текстом — найду нужные пункты правил.",
+                                  call.message.chat.id, call.message.message_id)
+            bot.answer_callback_query(call.id)
+            return
+        elif data == "apply_form":
+            form = APPLY_STATE.get(call.message.chat.id, {}).get("pending")
+            APPLY_STATE.pop(call.message.chat.id, None)
+            bot.edit_message_text("📝 Отлично, веду заявку по твоей форме.",
+                                  call.message.chat.id, call.message.message_id)
+            if form:
+                apply_start(call.message.chat.id, form=form)
+            else:
+                apply_start(call.message.chat.id)
+            bot.answer_callback_query(call.id)
+            return
         elif data == "apply":
-            bot.edit_message_text("📝 Заполняем заявку — вопрос за вопросом.",
+            bot.edit_message_text("📝 Ок.",
                                   call.message.chat.id, call.message.message_id)
             bot.answer_callback_query(call.id)
             apply_start(call.message.chat.id)
@@ -1917,52 +1934,122 @@ def answer_for(q):
 # ==== Заявки (мастер заполнения) ====
 
 APPS_CHANNEL_ID = os.environ.get("APPS_CHANNEL_ID", "").strip()
-APPLY_STATE = {}  # chat_id -> {"form": str, "step": int, "answers": [str|file_id]}
+APPLY_STATE = {}  # chat_id -> состояние мастера заявок
 
 
 def _esc(s):
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
 
-FORMS = {
-    "deputy": {
-        "title": "Заявка на пост заместителя лидера",
-        "questions": [
-            {"key": "nick", "q": "Ваш Игровой Никнейм", "type": "text", "section": "IC ИНФОРМАЦИЯ"},
-            {"key": "level", "q": "Ваш игровой уровень (от 5+)", "type": "text"},
-            {"key": "stat", "q": "Скриншот вашей статистики игрового аккаунта", "type": "photo",
-             "help": "Где найти: меню паузы → «Меню персонажа» (иконка под мини-картой) или команда /stats. "
-                     "На скрине должно быть видно: твой ник, уровень и вся статистика.",
-             "url": "https://support.matrp.ru/hc/knowledge_base/articles/1741614389-",
-             "link_word": "СТАТИСТИКА"},
-            {"key": "bilet", "q": "Скриншот вашего военного билета", "type": "photo",
-             "help": "Где найти: радиальное меню (иконка под мини-картой) → «Показать военный билет», "
-                     "или команда /armybilet. Заскринь документ целиком.",
-             "url": "https://support.matrp.ru/hc/knowledge_base/articles/1741614539-",
-             "link_word": "ВОЕННЫЙ БИЛЕТ"},
-            {"key": "nakaz", "q": "Скриншот истории наказаний", "type": "photo",
-             "help": "Где найти: меню паузы → «Администрация» → «История наказаний». "
-                     "На скрине должен быть весь список.",
-             "url": "https://support.matrp.ru/hc/knowledge_base/articles/1741614563-",
-             "link_word": "ИСТОРИЯ НАКАЗАНИЙ"},
-            {"key": "bio", "label": "Биография", "type": "auto", "spoiler": "РП биография"},
-            {"key": "warns", "q": "Имелись ли варны / баны (если да, то за что)", "type": "text"},
-            {"key": "org", "q": "В какой организации состоите на данный момент (и должность)", "type": "text"},
-            {"key": "ochs", "q": "Готовы ли вы попасть в ОЧС фракций, если не отстоите 7 дней?", "type": "text"},
-            {"key": "name", "label": "Ваше Имя", "type": "auto", "section": "OOC ИНФОРМАЦИЯ"},
-            {"key": "age", "label": "Ваш возраст", "type": "auto"},
-            {"key": "tz", "q": "Часовой пояс", "type": "text"},
-            {"key": "why", "label": "Почему именно Вы должны занять данный пост", "type": "auto",
-             "spoiler": "ПОЧЕМУ ИМЕННО Я"},
-            {"key": "was_dep", "q": "Были ли ранее заместителем на нашем проекте", "type": "text"},
-            {"key": "city", "q": "Страна и город проживания", "type": "text"},
-            {"key": "online", "q": "Ваш средний суточный онлайн", "type": "text"},
-            {"key": "crmp", "q": "Опыт игры в CRMP", "type": "text"},
-            {"key": "upgrades", "q": "Ваши улучшения (минимум 5)", "type": "text"},
-            {"key": "vk", "q": "Ссылка на вашу страничку ВК", "type": "text"},
-        ],
-    },
-}
+# ==== Разбор присланной формы заявки ====
+
+FORM_LIMIT = 30
+FORM_BBCODE_RE = re.compile(r"\[/?(?:CENTER|B|I|U|S|SIZE=[^\]]*|FONT=[^\]]*|COLOR=[^\]]*)\]", re.I)
+FORM_NUM_RE = re.compile(r"^\s*(?:\d+[.)]\s*|\d+\.\d+[.)]?\s*|[•\-*▹✦]\s*)")
+FORM_PLACEHOLDER_RE = re.compile(r"напиши|написать|впиши|укажите?|ваш ответ|ответ тут|тут|здесь|пропиши|вставь|заполнить", re.I)
+FORM_SECTION_RE = re.compile(r"^(?:ic\s+|ooc\s+|rp\s+)?(информац|инфо)|^(?:ic\s+|ooc\s+)?часть\b|^(основн|дополн)|^(ooc|ic)\b\s*:?\s*$", re.I)
+
+PHOTO_HINTS = [
+    (r"статистик|аккаунт",
+     "Где найти: меню паузы → «Меню персонажа» (иконка под мини-картой) или команда /stats. "
+     "На скрине должно быть видно: твой ник, уровень и вся статистика.",
+     "https://support.matrp.ru/hc/knowledge_base/articles/1741614389-", "СТАТИСТИКА"),
+    (r"билет",
+     "Где найти: радиальное меню (иконка под мини-картой) → «Показать военный билет», "
+     "или команда /armybilet. Заскринь документ целиком.",
+     "https://support.matrp.ru/hc/knowledge_base/articles/1741614539-", "ВОЕННЫЙ БИЛЕТ"),
+    (r"наказан|варн|бан",
+     "Где найти: меню паузы → «Администрация» → «История наказаний». "
+     "На скрине должен быть весь список.",
+     "https://support.matrp.ru/hc/knowledge_base/articles/1741614563-", "ИСТОРИЯ НАКАЗАНИЙ"),
+]
+GENERIC_PHOTO_HINT = ("Пришли скриншот целиком, чтобы на нём читались ник и нужные данные.",
+                      "https://support.matrp.ru/", "БАЗА ЗНАНИЙ")
+
+
+def _classify(label):
+    low = label.lower()
+    if "скрин" in low:
+        return "photo", None
+    if "биограф" in low:
+        return "auto", "РП биография"
+    if "почему" in low:
+        return "auto", "ПОЧЕМУ ИМЕННО Я"
+    if "возраст" in low or re.search(r"\bсколько\b.*\bлет\b", low):
+        return "auto", None
+    if "имя" in low and "ник" not in low:
+        return "auto", None
+    return "text", None
+
+
+def _form_value(label, rest):
+    """Если пользователь уже вписал ответ в форму — берём его, если это не заглушка."""
+    v = rest.strip().strip("()").strip()
+    if not v or set(v) <= set("_-. —*") or FORM_PLACEHOLDER_RE.search(v):
+        return None
+    return v[:400]
+
+
+def parse_form(text):
+    """Разобрать присланную форму: (title, [поле, ...]). None — если это не похоже на форму."""
+    raw = [FORM_BBCODE_RE.sub("", l).strip() for l in (text or "").split("\n")]
+    raw = [l for l in raw if l]
+    if not raw:
+        return None
+    title, start = "Заявка", 0
+    first = FORM_NUM_RE.sub("", raw[0]).strip()
+    if len(first) <= 80 and re.search(r"заявк|анкет", first.lower()):
+        title = first
+        start = 1
+    fields, seen, section = [], set(), None
+    for raw_line in raw[start:]:
+        clean = FORM_NUM_RE.sub("", raw_line).strip()
+        if not clean or clean.startswith(("http://", "https://", "//")):
+            continue
+        # секция — проверяем ПЕРВЫМ делом (строки «IC ИНФОРМАЦИЯ:», «Дополнительно:»)
+        sec_cand = clean.rstrip(":—-═─").strip()
+        low_c = sec_cand.lower()
+        if len(sec_cand) <= 45 and "скрин" not in low_c and (
+                FORM_SECTION_RE.match(low_c)
+                or (sec_cand.isupper() and len(sec_cand) >= 4
+                    and (":" in clean or sec_cand.startswith(("—", "─", "═", "==="))))):
+            section = sec_cand
+            continue
+        if ":" in clean and clean[0] != ":":
+            label, rest = clean.split(":", 1)
+        elif clean.endswith("?"):
+            label, rest = clean[:-1], ""
+        elif "скрин" in clean.lower() and len(clean) <= 70:
+            label, rest = clean, ""
+        else:
+            continue
+        label = label.strip()
+        if len(label) < 2 or len(label) > 70 or label.lower() in seen:
+            continue
+        seen.add(label.lower())
+        f = {"label": label, "section": section}
+        ftype, spoiler = _classify(label)
+        f["type"], f["spoiler"] = ftype, spoiler
+        if ftype == "photo":
+            help_text, url, word = GENERIC_PHOTO_HINT
+            for pat, h, u, w in PHOTO_HINTS:
+                if re.search(pat, label.lower()):
+                    help_text, url, word = h, u, w
+                    break
+            f["help"], f["url"], f["link_word"] = help_text, url, word
+        elif ftype == "text":
+            low_l = label.lower()
+            if "ник" in low_l:
+                f["help"] = "Пиши игровой ник, как он выглядит на сервере (например, Ruthless_Mogul)."
+            elif "уровень" in low_l:
+                f["help"] = "Напиши просто число — текущий уровень персонажа."
+        if ftype != "photo":
+            f["value"] = _form_value(label, rest)
+        fields.append(f)
+        if len(fields) >= FORM_LIMIT:
+            break
+    return (title, fields) if len(fields) >= 3 else None
+
 
 import random
 
@@ -2101,33 +2188,50 @@ def tg_media_link(chat_id, message_id):
     return f"https://t.me/{cid}/{message_id}"
 
 
-def apply_start(chat_id):
-    APPLY_STATE[chat_id] = {"form": "deputy", "step": 0, "answers": []}
-    bot.send_message(
-        chat_id,
-        f"📝 Начинаем заявку «{FORMS['deputy']['title']}».\n\n"
-        "Я задам вопросы по одному — отвечай следующим сообщением.\n"
-        "На вопросы со скриншотами пришли фото (скриншот, а не файл).\n"
-        "Биографию, имя, возраст и аргументы «почему именно ты» я придумаю сам из твоих ответов.\n\n"
-        "Отменить в любой момент: /cancel")
-    apply_ask(chat_id)
+def apply_start(chat_id, form=None):
+    if form is None:
+        APPLY_STATE[chat_id] = {"waiting": "form"}
+        bot.send_message(
+            chat_id,
+            "📝 Прими форму заявки: зайди в тему нужного поста/должности на форуме, "
+            "скопируй список пунктов из первого сообщения и пришли его сюда.\n\n"
+            "Я подстроюсь под неё: пройдусь по каждому пункту по одному, а в конце соберу "
+            "готовую заявку с красивой вёрсткой.\n"
+            "Если в форме уже что-то вписано — учту это, переспрашивать не буду.\n"
+            "К пункту-биографии и пункту «почему именно ты» текст придумаю сам.\n\n"
+            "Отменить: /cancel")
+        return
+    title, fields = form
+    ask = [i for i, f in enumerate(fields) if f["type"] != "auto" and not f.get("value")]
+    vals = {f["label"]: f["value"] for f in fields if f.get("value")}
+    n_auto = sum(1 for f in fields if f["type"] == "auto" and not f.get("value"))
+    APPLY_STATE[chat_id] = {"title": title, "fields": fields, "ask": ask,
+                            "step": 0, "vals": vals}
+    intro = (f"📝 Подстроился под форму «{title}».\n\n"
+             f"Пунктов в заявке: {len(fields)}, из них заполнить осталось: {len(ask)}.\n")
+    if n_auto:
+        intro += "Биографию, имя, возраст и «почему именно ты» (если есть в форме) придумаю сам.\n"
+    intro += "\nОтменить: /cancel"
+    bot.send_message(chat_id, intro)
+    if not ask:
+        apply_finish(chat_id)
+    else:
+        apply_ask(chat_id)
 
 
 def apply_ask(chat_id):
     st = APPLY_STATE.get(chat_id)
-    if not st:
+    if not st or st.get("waiting") == "form":
         return
-    qs = FORMS[st["form"]]["questions"]
-    i, q = st["step"], qs[st["step"]]
-    asked_nums = [k for k, x in enumerate(qs) if x["type"] != "auto"]
-    parts = [f"❓ Вопрос {asked_nums.index(i) + 1} из {len(asked_nums)}", "",
-             "<b>" + _esc(q["q"]) + ":</b>"]
-    if q.get("help"):
-        parts += ["", "ℹ️ " + _esc(q["help"])]
-    if q.get("url"):
-        parts += ["", "📖 Гайд: <a href=\"" + _esc(q["url"]) + "\">"
-                  + _esc(q.get("link_word", "ПОДРОБНЕЕ")) + "</a>"]
-    parts += ["", "📎 Пришли скриншот следующим сообщением." if q["type"] == "photo"
+    i = st["step"]
+    f = st["fields"][st["ask"][i]]
+    parts = [f"❓ Вопрос {i + 1} из {len(st['ask'])}", "", "<b>" + _esc(f["label"]) + ":</b>"]
+    if f.get("help"):
+        parts += ["", "ℹ️ " + _esc(f["help"])]
+    if f.get("url"):
+        parts += ["", "📖 Гайд: <a href=\"" + _esc(f["url"]) + "\">"
+                  + _esc(f.get("link_word", "ПОДРОБНЕЕ")) + "</a>"]
+    parts += ["", "📎 Пришли скриншот следующим сообщением." if f["type"] == "photo"
               else "✍️ Напиши ответ следующим сообщением."]
     parts += ["", "Отменить заявку: /cancel"]
     bot.send_message(chat_id, "\n".join(parts), parse_mode="HTML")
@@ -2135,11 +2239,8 @@ def apply_ask(chat_id):
 
 def apply_advance(chat_id):
     st = APPLY_STATE[chat_id]
-    qs = FORMS[st["form"]]["questions"]
     st["step"] += 1
-    while st["step"] < len(qs) and qs[st["step"]]["type"] == "auto":
-        st["step"] += 1
-    if st["step"] >= len(qs):
+    if st["step"] >= len(st["ask"]):
         apply_finish(chat_id)
     else:
         apply_ask(chat_id)
@@ -2156,41 +2257,64 @@ def apply_push_photo(channel_id, file_id, label):
 
 def apply_finish(chat_id):
     st = APPLY_STATE.pop(chat_id)
-    form = FORMS[st["form"]]
-    qs, asked = form["questions"], st["answers"]
-    vals, ai = {}, 0
-    for q in qs:
-        if q["type"] == "auto":
+    fields, vals, title = st["fields"], st["vals"], st["title"]
+
+    def find(kw_list):
+        for f in fields:
+            low = f["label"].lower()
+            if any(k in low for k in kw_list):
+                return vals.get(f["label"], "")
+        return ""
+
+    nick = find(["ник"])
+    level = _extract_level(find(["уровень"]))
+    online = find(["онлайн"])
+    crmp = find(["crmp", "крмп", "matreshka", "матрешк", "матрёшк"])
+    was_dep = find(["опыт зам", "были ли", "заместител"])
+
+    for f in fields:
+        if f["type"] != "auto":
             continue
-        if ai < len(asked):
-            vals[q["key"]] = asked[ai]
-        ai += 1
-    name = translit_name(vals.get("nick", ""))
-    level = _extract_level(vals.get("level", ""))
-    vals["name"] = name
-    vals["age"] = str(age_from_level(level))
-    vals["bio"] = gen_bio(name, age_from_level(level), level)
-    vals["why"] = gen_why(vals.get("online", ""), vals.get("crmp", ""), vals.get("was_dep", ""))
+        low = f["label"].lower()
+        if "биограф" in low:
+            if not f.get("value"):
+                f["value"] = gen_bio(translit_name(nick), age_from_level(level), level)
+            f["spoiler"] = f.get("spoiler") or "РП биография"
+        elif "почему" in low:
+            if not f.get("value"):
+                f["value"] = gen_why(online, crmp, was_dep)
+            f["spoiler"] = f.get("spoiler") or "ПОЧЕМУ ИМЕННО Я"
+        elif "возраст" in low or re.search(r"\bсколько\b.*\bлет\b", low):
+            if not f.get("value"):
+                f["value"] = str(age_from_level(level))
+        elif "имя" in low and "ник" not in low:
+            if not f.get("value"):
+                f["value"] = translit_name(nick)
+
     photo_fids = []
-    lines = ["📝 <b>" + _esc(form["title"]) + "</b>", ""]
-    for q in qs:
-        if q.get("section"):
-            lines += ["", "━━ <b>" + _esc(q["section"]) + "</b> ━", ""]
-        label = q.get("label") or q["q"]
-        if q["type"] == "photo":
-            link = apply_push_photo(APPS_CHANNEL_ID, vals[q["key"]], label) if APPS_CHANNEL_ID else None
+    lines = ["📝 <b>" + _esc(title) + "</b>", ""]
+    last_section = None
+    for f in fields:
+        if f.get("section") and f.get("section") != last_section:
+            lines += ["", "━━ <b>" + _esc(f["section"]) + "</b> ━", ""]
+            last_section = f["section"]
+        label, val = f["label"], vals.get(f["label"]) or f.get("value") or "—"
+        if f["type"] == "photo":
+            if not val or val == "—":
+                continue
+            link = apply_push_photo(APPS_CHANNEL_ID, val, label) if APPS_CHANNEL_ID else None
             lines.append(f"<b>📸 {_esc(label)}:</b>")
             if link:
                 lines.append(f'<a href="{link}">смотреть скриншот</a>')
             else:
                 lines.append("прикреплено ниже")
-                photo_fids.append((vals[q["key"]], label))
-        elif q.get("spoiler"):
+                photo_fids.append((val, label))
+        elif f.get("spoiler"):
             lines.append(f"<b>{_esc(label)}:</b>")
-            lines.append(f'[SPOILER="{q["spoiler"]}"]{_esc(vals.get(q["key"], "—"))}[/SPOILER]')
+            lines.append(f'[SPOILER="{f["spoiler"]}"]{_esc(val)}[/SPOILER]')
         else:
             lines.append(f"<b>{_esc(label)}:</b>")
-            lines.append(_esc(vals.get(q["key"], "—")))
+            lines.append(_esc(val))
         lines.append("")
     final = "\n".join(lines).replace("\n\n\n", "\n\n")
     if len(final) > MAX_MESSAGE_LEN - 20:
@@ -2225,6 +2349,10 @@ def apply_finish(chat_id):
 
 @bot.message_handler(commands=["apply"])
 def cmd_apply(message):
+    st = APPLY_STATE.get(message.chat.id)
+    if st and st.get("waiting") != "form":
+        bot.send_message(message.chat.id, "Заявка уже заполняется — отвечай на текущий вопрос. Начать заново: /cancel")
+        return
     apply_start(message.chat.id)
 
 
@@ -2251,12 +2379,14 @@ def cmd_id(message):
 @bot.message_handler(content_types=["document"])
 def on_document(message):
     st = APPLY_STATE.get(message.chat.id)
-    if st and FORMS[st["form"]]["questions"][st["step"]]["type"] == "photo":
-        bot.send_message(message.chat.id,
-                         "Пришли скриншот как ФОТО 📎 — выбери картинку и отправь сообщением, "
-                         "а не файлом (иначе ссылка для заявки не получится).")
-    else:
-        bot.send_message(message.chat.id, "Файлы пока не поддерживаю 📄 Напиши вопрос текстом или /start.")
+    if st and st.get("waiting") != "form":
+        f = st["fields"][st["ask"][st["step"]]]
+        if f["type"] == "photo":
+            bot.send_message(message.chat.id,
+                             "Пришли скриншот как ФОТО 📎 — выбери картинку и отправь сообщением, "
+                             "а не файлом (иначе ссылка для заявки не получится).")
+            return
+    bot.send_message(message.chat.id, "Файлы пока не поддерживаю 📄 Напиши вопрос текстом или /start.")
 
 
 @bot.message_handler(content_types=["photo"])
@@ -2264,13 +2394,18 @@ def on_photo(message):
     st = APPLY_STATE.get(message.chat.id)
     if not st:
         bot.send_message(message.chat.id,
-                         "Фото принимаю только при заполнении заявки 📝 Начать: /apply")
+                         "Скриншот приму при заполнении заявки 📝 Начать: /apply — "
+                         "и пришли сначала форму заявки текстом, я подстроюсь под неё.")
         return
-    q = FORMS[st["form"]]["questions"][st["step"]]
-    if q["type"] != "photo":
+    if st.get("waiting") == "form":
+        bot.send_message(message.chat.id,
+                         "Сначала пришли форму заявки текстом (скопируй пункты с форума) 📝")
+        return
+    f = st["fields"][st["ask"][st["step"]]]
+    if f["type"] != "photo":
         bot.send_message(message.chat.id, "На этот вопрос жду текст ✍️. Скриншоты пригодятся дальше.")
         return
-    st["answers"].append(message.photo[-1].file_id)
+    st["vals"][f["label"]] = message.photo[-1].file_id
     apply_advance(message.chat.id)
 
 
@@ -2279,7 +2414,7 @@ def on_text(message):
     q = (message.text or "").strip()
     if not q:
         return
-    q = q[:500]   # защита от подвешивания поиска очень длинным текстом
+    q = q[:4000]   # форма заявки может быть длинной; для поиска обрежем ниже
     q_low = q.lower().strip(" !.,-")
     # активная заявка: любой текст — ответ на текущий вопрос (кроме отмены)
     st = APPLY_STATE.get(message.chat.id)
@@ -2289,14 +2424,44 @@ def on_text(message):
             bot.send_message(message.chat.id, "Заявка отменена. Начать заново: /apply",
                              reply_markup=main_menu_keyboard())
             return
-        q_form = FORMS[st["form"]]["questions"][st["step"]]
-        if q_form["type"] == "photo":
+        if st.get("waiting") == "form":
+            if q.startswith("/"):
+                bot.send_message(message.chat.id,
+                                 "Жду форму заявки текстом, а не команду 🙂 Скопируй список пунктов с форума. "
+                                 "Отмена: /cancel")
+                return
+            form = parse_form(q)
+            if not form or len(form[1]) < 3:
+                bot.send_message(message.chat.id,
+                                 "Не похоже на форму заявки 🤔 Скопируй список пунктов целиком — каждая строка "
+                                 "с двоеточием, например:\n\n"
+                                 "1. Ваш игровой никнейм:\n2. Ваш игровой уровень:\n3. Скриншот статистики:\n\n"
+                                 "Или напиши /cancel.")
+                return
+            apply_start(message.chat.id, form=form)
+            return
+        f = st["fields"][st["ask"][st["step"]]]
+        if f["type"] == "photo":
             bot.send_message(message.chat.id, "На этот вопрос нужен скриншот 📎 — пришли фото (или /cancel).")
             return
         if q.strip():
-            st["answers"].append(q.strip())
+            st["vals"][f["label"]] = q.strip()
             apply_advance(message.chat.id)
         return
+    # прислал форму заявки целиком? подстроимся под неё
+    if len(q) > 150 and ":" in q:
+        form = parse_form(q)
+        if form and len(form[1]) >= 4:
+            APPLY_STATE[message.chat.id] = {"pending": form}
+            kb = types.InlineKeyboardMarkup()
+            kb.add(types.InlineKeyboardButton("✅ Заполнить по этой форме", callback_data="apply_form"))
+            kb.add(types.InlineKeyboardButton("✖️ Нет, это вопрос по правилам", callback_data="no_form"))
+            bot.send_message(message.chat.id,
+                             "Похоже, ты прислал форму заявки 📝 Могу пройтись по каждому пункту по одному, "
+                             "а в конце собрать готовый текст для отправки.",
+                             reply_markup=kb)
+            return
+    q = q[:500]   # для поиска — ограничение длины
     # короткая болтовня — без поиска по базе
     if q_low in {"привет", "здравствуй", "здравствуйте", "ку", "хай", "hi", "hello", "салют", "йо", "прив"}:
         bot.send_message(message.chat.id,
@@ -2330,8 +2495,8 @@ def on_text(message):
             kb = types.InlineKeyboardMarkup()
             kb.add(types.InlineKeyboardButton("📝 Подать заявку", callback_data="apply"))
             bot.send_message(message.chat.id,
-                             "📝 Могу помочь оформить заявку по форме — вопрос за вопросом, "
-                             "а в конце соберу готовый текст со скриншотами.",
+                             "📝 Пришли мне форму заявки текстом — скопируй список пунктов из темы на форуме, "
+                             "и я подстроюсь под неё: пройдусь по каждому пункту и соберу готовую заявку.",
                              reply_markup=kb)
             return
     try:
