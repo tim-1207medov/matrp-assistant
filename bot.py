@@ -776,10 +776,10 @@ def org_article_label(title):
 
 def orgs_menu_keyboard(server_n=1):
     kb = types.InlineKeyboardMarkup(row_width=2)
-    for key, label in ORG_KEYS + ORG_ILLEGAL_KEYS:
-        cnt = len(org_docs_by_key(key, server_n))
-        suffix = f" · {cnt}" if cnt else ""
-        kb.add(types.InlineKeyboardButton(f"{label}{suffix}", callback_data=f"org:{key}:{server_n}"))
+    gos_cnt = sum(len(org_docs_by_key(k, server_n)) for k, _ in ORG_KEYS)
+    ill_cnt = sum(len(org_docs_by_key(k, server_n)) for k, _ in ORG_ILLEGAL_KEYS)
+    kb.add(types.InlineKeyboardButton(f"🏛 Государственные · {gos_cnt}", callback_data=f"orgg:gos:{server_n}"))
+    kb.add(types.InlineKeyboardButton(f"🕶 Нелегальные (ОПГ) · {ill_cnt}", callback_data=f"orgg:ill:{server_n}"))
     n_gen = len(org_general_docs(server_n))
     if n_gen:
         kb.add(types.InlineKeyboardButton(f"📋 Прочее · {n_gen}", callback_data=f"org:general:{server_n}"))
@@ -788,6 +788,19 @@ def orgs_menu_keyboard(server_n=1):
         kb.add(types.InlineKeyboardButton(f"📃 Все статьи (Сервер #{server_n})",
                                           callback_data=f"catp:server{server_n}_orgs:0"))
     kb.add(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"))
+    kb.add(types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
+    return kb
+
+
+def orgs_group_keyboard(group, server_n=1):
+    """Плашки организаций одной группы: 'gos' — государственные, 'ill' — нелегальные."""
+    keys = ORG_KEYS if group == "gos" else ORG_ILLEGAL_KEYS
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for key, label in keys:
+        cnt = len(org_docs_by_key(key, server_n))
+        suffix = f" · {cnt}" if cnt else ""
+        kb.add(types.InlineKeyboardButton(f"{label}{suffix}", callback_data=f"org:{key}:{server_n}"))
+    kb.add(types.InlineKeyboardButton("⬅️ Все организации", callback_data=f"orgs:{server_n}"))
     kb.add(types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
     return kb
 
@@ -934,7 +947,7 @@ def on_callback(call):
                     server_n = max(1, min(34, int(data.split(":", 1)[1])))
                 except ValueError:
                     server_n = 1
-            bot.edit_message_text(f"🏢 Организации Сервера #{server_n} — выбери организацию:",
+            bot.edit_message_text(f"🏢 Организации Сервера #{server_n} — выбери группу:",
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=orgs_menu_keyboard(server_n))
         elif data.startswith("org:"):
@@ -989,12 +1002,25 @@ def on_callback(call):
                                   reply_markup=org_common_keyboard(okey, max(0, opage),
                                                                    back_cb=f"org:{okey}:{server_n}",
                                                                    server_n=server_n))
+        elif data.startswith("orgg:"):
+            parts = data[5:].split(":")
+            group = parts[0] if parts[0] in ("gos", "ill") else "gos"
+            try:
+                server_n = max(1, min(34, int(parts[1]))) if len(parts) > 1 and parts[1].isdigit() else 1
+            except Exception:
+                server_n = 1
+            title = "🏛 Государственные организации" if group == "gos" else "🕶 Нелегальные организации (ОПГ)"
+            bot.edit_message_text(f"{title} (Сервер #{server_n}) — выбери организацию:",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=orgs_group_keyboard(group, server_n))
+            bot.answer_callback_query(call.id)
+            return
         elif data.startswith("cat:"):
             cat_key = data[4:]
             docs = KB.by_cat.get(cat_key, [])
             label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
             if cat_key == "server1_orgs" and docs:
-                bot.edit_message_text("🏢 Организации Сервера #1 — выбери организацию:",
+                bot.edit_message_text("🏢 Организации Сервера #1 — выбери группу:",
                                       call.message.chat.id, call.message.message_id,
                                       reply_markup=orgs_menu_keyboard())
                 bot.answer_callback_query(call.id)
