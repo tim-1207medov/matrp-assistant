@@ -1943,7 +1943,7 @@ def _esc(s):
 
 # ==== Разбор присланной формы заявки ====
 
-FORM_LIMIT = 30
+FORM_LIMIT = 40
 FORM_BBCODE_RE = re.compile(r"\[/?(?:CENTER|B|I|U|S|SIZE=[^\]]*|FONT=[^\]]*|COLOR=[^\]]*)\]", re.I)
 FORM_NUM_RE = re.compile(r"^\s*(?:\d+[.)]\s*|\d+\.\d+[.)]?\s*|[•\-*▹✦]\s*)")
 FORM_PLACEHOLDER_RE = re.compile(r"напиши|написать|впиши|укажите?|ваш ответ|ответ тут|тут|здесь|пропиши|вставь|заполнить", re.I)
@@ -2048,7 +2048,7 @@ def parse_form(text):
         fields.append(f)
         if len(fields) >= FORM_LIMIT:
             break
-    return (title, fields) if len(fields) >= 3 else None
+    return (title, fields, len(fields) >= FORM_LIMIT) if len(fields) >= 2 else None
 
 
 import random
@@ -2201,7 +2201,7 @@ def apply_start(chat_id, form=None):
             "К пункту-биографии и пункту «почему именно ты» текст придумаю сам.\n\n"
             "Отменить: /cancel")
         return
-    title, fields = form
+    title, fields, truncated = form
     ask = [i for i, f in enumerate(fields) if f["type"] != "auto" and not f.get("value")]
     vals = {f["label"]: f["value"] for f in fields if f.get("value")}
     n_auto = sum(1 for f in fields if f["type"] == "auto" and not f.get("value"))
@@ -2209,6 +2209,8 @@ def apply_start(chat_id, form=None):
                             "step": 0, "vals": vals}
     intro = (f"📝 Подстроился под форму «{title}».\n\n"
              f"Пунктов в заявке: {len(fields)}, из них заполнить осталось: {len(ask)}.\n")
+    if truncated:
+        intro += f"⚠️ В форме больше {FORM_LIMIT} пунктов — взял первые {FORM_LIMIT}.\n"
     if n_auto:
         intro += "Биографию, имя, возраст и «почему именно ты» (если есть в форме) придумаю сам.\n"
     intro += "\nОтменить: /cancel"
@@ -2431,7 +2433,7 @@ def on_text(message):
                                  "Отмена: /cancel")
                 return
             form = parse_form(q)
-            if not form or len(form[1]) < 3:
+            if not form or len(form[1]) < 2:
                 bot.send_message(message.chat.id,
                                  "Не похоже на форму заявки 🤔 Скопируй список пунктов целиком — каждая строка "
                                  "с двоеточием, например:\n\n"
