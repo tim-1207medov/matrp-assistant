@@ -3,6 +3,8 @@ on:
   schedule:
     - cron: "*/5 * * * *"
   workflow_dispatch: {}
+  push:
+    branches: [main]
 permissions:
   actions: write
 concurrency:
@@ -21,8 +23,8 @@ jobs:
         run: |
           pip install -q -r requirements.txt
           echo "Telegram API check: $(curl -s -o /dev/null -w '%{http_code}' "https://api.telegram.org/bot$TOKEN/getMe")"
-          timeout 540 python bot.py
-          rc=$?
+          rc=0
+          timeout 540 python bot.py || rc=$?
           echo "bot exit: $rc"
           if [ "$rc" -eq 0 ] || [ "$rc" -eq 124 ]; then
             curl -s -X POST \
