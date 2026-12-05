@@ -33,5 +33,6 @@ jobs:
               "https://api.github.com/repos/${{ github.repository }}/actions/workflows/bot.yml/dispatches" \
               -d '{"ref":"main"}' || true
           else
-            echo "Bot crashed — waiting for the next cron run instead of self-dispatch."
+            echo "Bot crashed (rc=$rc) — waiting for the next cron run instead of self-dispatch."
+            exit 1
           fi
