@@ -2109,28 +2109,43 @@ def save_state_async(chat_id):
     if not st:
         return
     def _run():
-        try:
-            import base64
-            tok, repo = _gh_cfg()
-            if not (tok and repo):
+        import base64
+        tok, repo = _gh_cfg()
+        if not (tok and repo):
+            return
+        branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+        url = f"https://api.github.com/repos/{repo}/contents/state/{chat_id}.json"
+        for attempt in range(4):
+            try:
+                meta = None
+                try:
+                    r = urllib.request.urlopen(urllib.request.Request(
+                        url + "?ref=" + branch,
+                        headers={"Authorization": f"Bearer {tok}",
+                                 "User-Agent": "matrp-assistant"}), timeout=20)
+                    meta = json.loads(r.read(65536).decode())
+                except Exception as e:
+                    if getattr(e, "code", None) != 404:
+                        raise
+                body = json.dumps(st, ensure_ascii=False, default=str).encode("utf-8")
+                data = {"message": "Черновик заявки",
+                        "content": base64.b64encode(body).decode(),
+                        "branch": branch}
+                if meta and meta.get("sha"):
+                    data["sha"] = meta["sha"]
+                req = urllib.request.Request(url, method="PUT",
+                    headers={"Authorization": f"Bearer {tok}",
+                             "Accept": "application/vnd.github+json",
+                             "User-Agent": "matrp-assistant"},
+                    data=json.dumps(data).encode("utf-8"))
+                with urllib.request.urlopen(req, timeout=45) as resp:
+                    resp.read(1024)
+                _log_async("state_saved", step=st.get("step"), waiting=st.get("waiting"),
+                           photos=len(st.get("photo_fids") or []))
                 return
-            branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
-            body = json.dumps(st, ensure_ascii=False, default=str).encode("utf-8")
-            req = urllib.request.Request(
-                f"https://api.github.com/repos/{repo}/contents/state/{chat_id}.json",
-                method="PUT",
-                headers={"Authorization": f"Bearer {tok}",
-                         "Accept": "application/vnd.github+json",
-                         "User-Agent": "matrp-assistant"},
-                data=json.dumps({
-                    "message": "Черновик заявки",
-                    "content": base64.b64encode(body).decode(),
-                    "branch": branch,
-                }).encode("utf-8"))
-            with urllib.request.urlopen(req, timeout=45) as resp:
-                resp.read(1024)
-        except Exception as e:
-            print("state save fail:", repr(e), flush=True)
+            except Exception as e:
+                _log_async("state_save_fail", attempt=attempt, err=repr(e)[:180])
+                time.sleep(3)
     threading.Thread(target=_run, daemon=True).start()
 
 def delete_state_async(chat_id):
@@ -3021,7 +3036,7 @@ def on_text(message):
                 apply_finish(message.chat.id)
             else:
                 apply_ask(message.chat.id)
-                save_state_async(chat_id)
+                save_state_async(message.chat.id)
             return
         if st.get("waiting") == "form":
             if q.startswith("/"):
