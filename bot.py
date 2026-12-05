@@ -783,6 +783,11 @@ def on_callback(call):
 
 
 def send_doc(chat_id, di):
+    if not isinstance(di, int) or not (0 <= di < len(KB.docs)):
+        bot.send_message(chat_id,
+                         "Не нашёл такую статью 🤔 Открой раздел через меню — там актуальный список.",
+                         reply_markup=main_menu_keyboard(), disable_web_page_preview=True)
+        return
     d = KB.docs[di]
     text = f"📖 {d['category_title']} — {d['title']}\n\n{d['text']}\n\nИсточник: {d['url']}"
     for i in range(0, len(text), MAX_MESSAGE_LEN):
@@ -1298,7 +1303,7 @@ def answer_for(q):
                 if CLAUSE_HEAD.match(s):
                     n = s.rstrip(".")
                 elif RULE_HEAD.match(s):
-                    n = RULE_HEAD.match(s).group(1).rstrip(".")
+                    n = RULE_HEAD.match(s).group(0).strip().rstrip(".")
                 else:
                     continue
                 if n not in heads:
@@ -1444,7 +1449,7 @@ def answer_for(q):
 
 @bot.message_handler(content_types=["text"])
 def on_text(message):
-    q = message.text.strip()
+    q = (message.text or "").strip()
     if not q:
         return
     try:
@@ -1455,8 +1460,10 @@ def on_text(message):
             try:
                 context = KB.top_context(q)
                 answer = ask_gemini(q, context)
-                bot.send_message(message.chat.id, answer, reply_markup=menu_btn(),
-                                 disable_web_page_preview=True)
+                for i in range(0, len(answer), MAX_MESSAGE_LEN):
+                    bot.send_message(message.chat.id, answer[i:i + MAX_MESSAGE_LEN],
+                                     reply_markup=menu_btn() if i + MAX_MESSAGE_LEN >= len(answer) else None,
+                                     disable_web_page_preview=True)
                 return
             except Exception as e:
                 print("Gemini error:", repr(e), flush=True)
