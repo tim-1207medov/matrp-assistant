@@ -2275,7 +2275,8 @@ def _extract_level(text):
 
 
 def age_from_level(level):
-    return max(18, min(45, 17 + level))
+    """Возраст персонажа = уровень персонажа (минимум 18)."""
+    return max(18, level)
 
 
 # Города мира Матрёшки RP: (имин. — для «перебрался в X», предл. — для «родился в X»)
