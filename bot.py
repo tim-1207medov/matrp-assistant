@@ -2157,11 +2157,13 @@ def parse_form(text):
         f["type"], f["spoiler"] = ftype, spoiler
         if ftype == "photo":
             help_text, url, word = GENERIC_PHOTO_HINT
+            matched = False
             for pat, h, u, w in PHOTO_HINTS:
                 if re.search(pat, label.lower()):
-                    help_text, url, word = h, u, w
+                    help_text, url, word, matched = h, u, w, True
                     break
             f["help"], f["url"], f["link_word"] = help_text, url, word
+            f["photo_word"] = word if matched else _photo_word(label)
             m_url = re.search(r"https?://\S+", rest)
             if m_url:
                 f["value"] = m_url.group(0)
@@ -2211,7 +2213,7 @@ def parse_form(text):
             if key not in have:
                 fields.append({"label": label, "section": "Скриншоты", "type": "photo",
                                "help": help_text, "url": url, "link_word": word,
-                               "value": None})
+                               "photo_word": word, "value": None})
 
     return (title, fields, len(fields) >= FORM_LIMIT) if len(fields) >= 2 else None
 
@@ -2366,6 +2368,15 @@ def gen_improvements(org):
     n = random.randint(7, 12)
     items = random.sample(IMPROVE_POOL, n)
     return "\n".join(f"{i}. {s[0].upper() + s[1:]}." for i, s in enumerate(items, 1))
+
+
+def _photo_word(label):
+    """Слово для ссылки на скриншот: что именно бот просил («ПАСПОРТ», «АВТО»…)."""
+    w = re.sub(r"скриншот[а-яё]*|скрин[а-яё]*|фото[а-яё]*", " ", label, flags=re.I)
+    w = re.sub(r"[^0-9A-Za-zА-Яа-яЁё ]+", " ", w)
+    words = [x for x in w.split()
+             if x.lower() not in {"вашего", "ваш", "ваши", "твоего", "твой", "на", "все", "весь", "целиком"}]
+    return (" ".join(words).upper() or "СКРИНШОТ")[:40]
 
 
 def upload_photo_url(file_id):
@@ -2554,8 +2565,10 @@ def apply_finish(chat_id):
                 continue
             lines.append(f"<b>📸 {_esc(label)}:</b>")
             if str(val).startswith("http"):
-                # прямая ссылка на скриншот — на форуме она превратится в картинку
-                lines.append(_esc(val))
+                # кликабельная ссылка в форме: <a href="...">СЛОВО</a> —
+                # слово повторяет то, что бот просил (ПАСПОРТ, ЛИЦЕНЗИИ и т.д.)
+                word = f.get("photo_word") or _photo_word(label)
+                lines.append(_esc(f'<a href="{val}">{word}</a>'))
             else:
                 link = apply_push_photo(APPS_CHANNEL_ID, val, label) if APPS_CHANNEL_ID else None
                 if link:
@@ -2671,9 +2684,12 @@ def on_photo(message):
         link = apply_push_photo(APPS_CHANNEL_ID, fid, f["label"])
     if link:
         st["vals"][f["label"]] = link
+        word = f.get("photo_word") or _photo_word(f["label"])
         bot.send_message(
             message.chat.id,
-            f"✅ Скриншот принят.\n\n🔗 Ссылка для заявки (вставь её в форму на форуме):\n{link}")
+            f"✅ Скриншот принят.\n\n🔗 Ссылка:\n{link}\n\n"
+            f"Готовый код для формы (попадёт в заявку автоматически):\n"
+            f'<a href="{link}">{word}</a>')
     else:
         bot.send_message(
             message.chat.id,
