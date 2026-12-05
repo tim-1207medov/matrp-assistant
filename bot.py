@@ -673,12 +673,101 @@ def server_card(n):
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(types.InlineKeyboardButton("📜 Общие правила серверов", callback_data="cat:server_rules"))
     if n == 1:
-        kb.add(types.InlineKeyboardButton("🏢 Организации Сервера #1", callback_data="cat:server1_orgs"))
+        kb.add(types.InlineKeyboardButton("🏢 Организации Сервера #1", callback_data="orgs"))
     kb.add(types.InlineKeyboardButton("💬 Открыть форум", url=FORUM_URL))
     kb.add(types.InlineKeyboardButton("🖥 Открыть сайт", url=SITE_URL))
     kb.row(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"),
            types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
     return text, kb
+
+
+
+# --- Плашки организаций Сервера #1 (группировка статей по организациям) ---
+
+ORG_KEYS = [
+    ("gov", "🏛 Правительство"),
+    ("police", "👮 Полиция"),
+    ("sgb", "🕵 СГБ"),
+    ("mchs", "🚒 МЧС"),
+    ("hospital", "🏥 Больница"),
+    ("army", "🎖 Армия"),
+    ("gtrk", "📡 ГТРК Темп"),
+]
+ORG_ILLEGAL_KEYS = [
+    ("offniki", "🕶 ОПГ Оффники"),
+    ("tambovskoe", "🕶 ОПГ Тамбовское"),
+    ("kavkazskoe", "🕶 ОПГ Кавказское"),
+]
+ORG_LABELS = dict(ORG_KEYS + ORG_ILLEGAL_KEYS)
+ORG_PATTERNS = {
+    "police": re.compile(r"полиц|\bпд\b", re.I),
+    "sgb": re.compile(r"\bсгб\b|усгб", re.I),
+    "mchs": re.compile(r"мчс|спасател|пожарн", re.I),
+    "hospital": re.compile(r"больниц", re.I),
+    "army": re.compile(r"армия|армейск|воинск", re.I),
+    "gov": re.compile(r"правительств|\bмэри\b|\bмэр\b|выбор|партии", re.I),
+    "gtrk": re.compile(r"гтрк|\bтемп\b|эфир", re.I),
+    "offniki": re.compile(r"оффник", re.I),
+    "tambovskoe": re.compile(r"тамбов", re.I),
+    "kavkazskoe": re.compile(r"кавказ", re.I),
+}
+
+
+def org_docs_by_key(key):
+    """Список статей организации внутри server1_orgs (по заголовку)."""
+    pat = ORG_PATTERNS.get(key)
+    if not pat:
+        return []
+    return [di for di in KB.by_cat.get("server1_orgs", [])
+            if pat.search(KB.docs[di]["title"])]
+
+
+def org_general_docs():
+    """Статьи server1_orgs, не привязанные к конкретной организации."""
+    return [di for di in KB.by_cat.get("server1_orgs", [])
+            if not any(p.search(KB.docs[di]["title"]) for p in ORG_PATTERNS.values())]
+
+
+def org_article_label(title):
+    """Из «Полиция — Устав» делает «Устав»; префиксы статуса убирает."""
+    t = re.sub(r"^\s*(?:ИНФОРМАЦИЯ|ВАЖНО|ОТКРЫТО|ЗАКРЫТО)\s+", "", title, flags=re.I)
+    parts = re.split(r"\s+[—-]\s+|\s+//\s+", t, maxsplit=1)
+    return clip(parts[1].strip() if len(parts) > 1 and parts[1].strip() else t, 58)
+
+
+def orgs_menu_keyboard():
+    kb = types.InlineKeyboardMarkup(row_width=2)
+    for key, label in ORG_KEYS + ORG_ILLEGAL_KEYS:
+        n = len(org_docs_by_key(key))
+        kb.add(types.InlineKeyboardButton(f"{label} · {n}", callback_data=f"org:{key}"))
+    n_gen = len(org_general_docs())
+    kb.add(types.InlineKeyboardButton(f"📋 Общие документы · {n_gen}", callback_data="org:general"))
+    kb.add(types.InlineKeyboardButton("📃 Все статьи по порядку", callback_data="catp:server1_orgs:0"))
+    kb.add(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"))
+    kb.add(types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
+    return kb
+
+
+def org_articles_keyboard(key, page=0):
+    docs = org_general_docs() if key == "general" else org_docs_by_key(key)
+    pages = max(1, math.ceil(len(docs) / CAT_PAGE_SIZE))
+    page = max(0, min(page, pages - 1))
+    chunk = docs[page * CAT_PAGE_SIZE:(page + 1) * CAT_PAGE_SIZE]
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    for di in chunk:
+        kb.add(types.InlineKeyboardButton(org_article_label(KB.docs[di]["title"]),
+                                          callback_data=f"art:{di}"))
+    if pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"orgp:{key}:{page - 1}"))
+        nav.append(types.InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
+        if page < pages - 1:
+            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgp:{key}:{page + 1}"))
+        kb.row(*nav)
+    kb.row(types.InlineKeyboardButton("⬅️ Организации", callback_data="orgs"),
+           types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
+    return kb
 
 
 def clip(text, n):
@@ -759,10 +848,41 @@ def on_callback(call):
             bot.edit_message_text(f"Раздел «{label}». Выбери тему (страница {int(page) + 1}):",
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=cat_keyboard(cat_key, int(page)))
+        elif data == "orgs":
+            bot.edit_message_text("🏢 Организации Сервера #1 — выбери организацию:",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=orgs_menu_keyboard())
+        elif data.startswith("org:"):
+            okey = data[4:]
+            odocs = org_general_docs() if okey == "general" else org_docs_by_key(okey)
+            label = ORG_LABELS.get(okey, "📋 Общие документы")
+            if not odocs:
+                bot.edit_message_text(f"{label}\n\nСтатей пока нет.",
+                                      call.message.chat.id, call.message.message_id,
+                                      reply_markup=orgs_menu_keyboard())
+                bot.answer_callback_query(call.id)
+                return
+            bot.edit_message_text(f"{label} (Сервер #1) — выбери тему:",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=org_articles_keyboard(okey, 0))
+            bot.answer_callback_query(call.id)
+            return
+        elif data.startswith("orgp:"):
+            _, okey, opage = data.split(":", 2)
+            label = ORG_LABELS.get(okey, "📋 Общие документы")
+            bot.edit_message_text(f"{label} (Сервер #1) — выбери тему (страница {int(opage) + 1}):",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=org_articles_keyboard(okey, int(opage)))
         elif data.startswith("cat:"):
             cat_key = data[4:]
             docs = KB.by_cat.get(cat_key, [])
             label = dict(MAIN_CATEGORIES + EXTRA_CATEGORIES).get(cat_key, cat_key)
+            if cat_key == "server1_orgs" and docs:
+                bot.edit_message_text("🏢 Организации Сервера #1 — выбери организацию:",
+                                      call.message.chat.id, call.message.message_id,
+                                      reply_markup=orgs_menu_keyboard())
+                bot.answer_callback_query(call.id)
+                return
             if not docs:
                 bot.edit_message_text("В этом разделе пока нет статей.", call.message.chat.id,
                                       call.message.message_id, reply_markup=main_menu_keyboard())
