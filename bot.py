@@ -2403,30 +2403,37 @@ def upload_photo_url(file_id):
         import base64
         import urllib.request
         name = time.strftime("%Y%m%d-%H%M%S") + "-" + str(random.randint(1000, 9999)) + ".jpg"
+        link = f"https://cdn.jsdelivr.net/gh/{gh_repo}@{gh_branch}/shots/{name}"
+        req = urllib.request.Request(
+            f"https://api.github.com/repos/{gh_repo}/contents/shots/{name}",
+            method="PUT",
+            headers={
+                "Authorization": f"Bearer {gh_token}",
+                "Accept": "application/vnd.github+json",
+                "User-Agent": "matrp-assistant",
+            },
+            data=json.dumps({
+                "message": "Скриншот заявки",
+                "content": base64.b64encode(data).decode(),
+                "branch": gh_branch,
+            }).encode("utf-8"))
+        err = ""
         try:
-            req = urllib.request.Request(
-                f"https://api.github.com/repos/{gh_repo}/contents/shots/{name}",
-                method="PUT",
-                headers={
-                    "Authorization": f"Bearer {gh_token}",
-                    "Accept": "application/vnd.github+json",
-                    "User-Agent": "matrp-assistant",
-                },
-                data=json.dumps({
-                    "message": "Скриншот заявки",
-                    "content": base64.b64encode(data).decode(),
-                    "branch": gh_branch,
-                }).encode("utf-8"))
-            with urllib.request.urlopen(req, timeout=60) as resp:
-                json.loads(resp.read().decode())
-            return f"https://cdn.jsdelivr.net/gh/{gh_repo}@{gh_branch}/shots/{name}", ""
+            with urllib.request.urlopen(req, timeout=90) as resp:
+                resp.read(65536)
+            return link, ""
         except Exception as e:
-            print("github upload fail:", repr(e), flush=True)
-            err = f"github: {type(e).__name__}"
+            print("github upload resp fail:", repr(e), flush=True)
+            err = f"github: ответ не дождались ({type(e).__name__})"
+            # коммит, скорее всего, уже прошёл — проверяем живую ссылку
             try:
-                err += " " + str(getattr(e, "code", "")) + " " + str(e.read()[:200])
-            except Exception:
-                pass
+                with urllib.request.urlopen(urllib.request.Request(
+                        link, headers={"User-Agent": "matrp-assistant"}), timeout=20) as r2:
+                    if r2.status == 200:
+                        return link, ""
+            except Exception as e2:
+                print("cdn check fail:", repr(e2), flush=True)
+                err += "; ссылку не подтвердили"
     else:
         err = "GH_TOKEN/GITHUB_REPOSITORY не заданы"
     hosts = [
@@ -2441,7 +2448,7 @@ def upload_photo_url(file_id):
         try:
             resp = requests.post(url, data=data_fields, files=files,
                                  headers={"User-Agent": "Mozilla/5.0"},
-                                 timeout=UPLOAD_TIMEOUT)
+                                 timeout=min(UPLOAD_TIMEOUT, 20))
             if resp.ok:
                 txt = (resp.text or "").strip()
                 if txt.startswith("http"):
