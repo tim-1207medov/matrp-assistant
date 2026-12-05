@@ -1111,25 +1111,33 @@ def send_doc(chat_id, di):
                          reply_markup=main_menu_keyboard(), disable_web_page_preview=True)
         return
     d = KB.docs[di]
-    text = f"📖 {d['category_title']} — {d['title']}\n\n{d['text']}\n\nИсточник: {d['url']}"
-    if len(text) <= MAX_MESSAGE_LEN:
-        bot.send_message(chat_id, text, disable_web_page_preview=True)
+    src_link = ('\n\n🔗 Источник: <a href="' + _esc(d["url"]).replace('"', "%22")
+                + '">ОРИГИНАЛ СТАТЬИ</a>')
+    head = "📖 " + _esc(d["category_title"]) + " — " + _esc(d["title"]) + "\n\n"
+    if len(head) + len(_esc(d["text"])) + len(src_link) <= MAX_MESSAGE_LEN:
+        bot.send_message(chat_id, head + _esc(d["text"]) + src_link,
+                         parse_mode="HTML", disable_web_page_preview=True)
         return
-    # режем по границе строки, чтобы не рвать предложения посередине
+    # режем по границе строки (до экранирования), ссылку-слово ставим в конец последней части
     parts, buf = [], ""
-    for ln in text.split("\n"):
+    for ln in d["text"].split("\n"):
         while len(ln) > MAX_MESSAGE_LEN:
             parts.append(ln[:MAX_MESSAGE_LEN])
             ln = ln[MAX_MESSAGE_LEN:]
-        if len(buf) + len(ln) + 1 > MAX_MESSAGE_LEN:
+        if len(buf) + len(ln) + 1 > MAX_MESSAGE_LEN - 40:
             parts.append(buf)
             buf = ln
         else:
             buf = f"{buf}\n{ln}" if buf else ln
     if buf:
         parts.append(buf)
-    for p in parts:
-        bot.send_message(chat_id, p, disable_web_page_preview=True)
+    if not parts:
+        parts = ["?"]
+    for idx, p in enumerate(parts):
+        pre = head if idx == 0 else ""
+        tail = src_link if idx == len(parts) - 1 else ""
+        bot.send_message(chat_id, pre + _esc(p) + tail,
+                         parse_mode="HTML", disable_web_page_preview=True)
 
 
 # ---------------- ОТВЕТ НА ВОПРОС ----------------
@@ -1924,16 +1932,19 @@ FORMS = {
             {"key": "level", "q": "Ваш игровой уровень (от 5+)", "type": "text"},
             {"key": "stat", "q": "Скриншот вашей статистики игрового аккаунта", "type": "photo",
              "help": "Где найти: меню паузы → «Меню персонажа» (иконка под мини-картой) или команда /stats. "
-                     "На скрине должно быть видно: твой ник, уровень и вся статистика. "
-                     "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614389-"},
+                     "На скрине должно быть видно: твой ник, уровень и вся статистика.",
+             "url": "https://support.matrp.ru/hc/knowledge_base/articles/1741614389-",
+             "link_word": "СТАТИСТИКА"},
             {"key": "bilet", "q": "Скриншот вашего военного билета", "type": "photo",
              "help": "Где найти: радиальное меню (иконка под мини-картой) → «Показать военный билет», "
-                     "или команда /armybilet. Заскринь документ целиком. "
-                     "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614539-"},
+                     "или команда /armybilet. Заскринь документ целиком.",
+             "url": "https://support.matrp.ru/hc/knowledge_base/articles/1741614539-",
+             "link_word": "ВОЕННЫЙ БИЛЕТ"},
             {"key": "nakaz", "q": "Скриншот истории наказаний", "type": "photo",
              "help": "Где найти: меню паузы → «Администрация» → «История наказаний». "
-                     "На скрине должен быть весь список. "
-                     "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614563-"},
+                     "На скрине должен быть весь список.",
+             "url": "https://support.matrp.ru/hc/knowledge_base/articles/1741614563-",
+             "link_word": "ИСТОРИЯ НАКАЗАНИЙ"},
             {"key": "bio", "label": "Биография", "type": "auto", "spoiler": "РП биография"},
             {"key": "warns", "q": "Имелись ли варны / баны (если да, то за что)", "type": "text"},
             {"key": "org", "q": "В какой организации состоите на данный момент (и должность)", "type": "text"},
@@ -2108,12 +2119,18 @@ def apply_ask(chat_id):
         return
     qs = FORMS[st["form"]]["questions"]
     i, q = st["step"], qs[st["step"]]
-    parts = [f"❓ Вопрос {i + 1} из {len(qs)}", "", q["q"] + ":"]
+    asked_nums = [k for k, x in enumerate(qs) if x["type"] != "auto"]
+    parts = [f"❓ Вопрос {asked_nums.index(i) + 1} из {len(asked_nums)}", "",
+             "<b>" + _esc(q["q"]) + ":</b>"]
     if q.get("help"):
-        parts += ["", "ℹ️ " + q["help"]]
+        parts += ["", "ℹ️ " + _esc(q["help"])]
+    if q.get("url"):
+        parts += ["", "📖 Гайд: <a href=\"" + _esc(q["url"]) + "\">"
+                  + _esc(q.get("link_word", "ПОДРОБНЕЕ")) + "</a>"]
     parts += ["", "📎 Пришли скриншот следующим сообщением." if q["type"] == "photo"
               else "✍️ Напиши ответ следующим сообщением."]
-    bot.send_message(chat_id, "\n".join(parts))
+    parts += ["", "Отменить заявку: /cancel"]
+    bot.send_message(chat_id, "\n".join(parts), parse_mode="HTML")
 
 
 def apply_advance(chat_id):
@@ -2231,6 +2248,17 @@ def cmd_id(message):
                      "пришли /id там — и пришли мне этот ID для настройки ссылок на скриншоты.")
 
 
+@bot.message_handler(content_types=["document"])
+def on_document(message):
+    st = APPLY_STATE.get(message.chat.id)
+    if st and FORMS[st["form"]]["questions"][st["step"]]["type"] == "photo":
+        bot.send_message(message.chat.id,
+                         "Пришли скриншот как ФОТО 📎 — выбери картинку и отправь сообщением, "
+                         "а не файлом (иначе ссылка для заявки не получится).")
+    else:
+        bot.send_message(message.chat.id, "Файлы пока не поддерживаю 📄 Напиши вопрос текстом или /start.")
+
+
 @bot.message_handler(content_types=["photo"])
 def on_photo(message):
     st = APPLY_STATE.get(message.chat.id)
@@ -2282,17 +2310,22 @@ def on_text(message):
         if q_low.rstrip(" ") in {"/rep", "/report"}:
             bot.send_message(message.chat.id,
                              "«/rep» — это команда внутри игры: напиши её в игровом чате, чтобы позвать администрацию.\n\n"
-                             "А мне можно просто писать вопросы по правилам — например «как подать жалобу на админа».",
-                             reply_markup=main_menu_keyboard())
+                             "А мне можно просто писать вопросы по правилам — например «как подать жалобу на админа».\n\n"
+                             "Длинные разбирательства — <a href=\"https://forum.matrp.ru/\">НА ФОРУМЕ</a>.",
+                             reply_markup=main_menu_keyboard(), parse_mode="HTML")
         else:
             bot.send_message(message.chat.id,
                              "Такой команды у меня нет — /start откроет меню.\n\n"
                              "А вопросы по правилам пиши просто текстом, без слэша.",
                              reply_markup=main_menu_keyboard())
         return
-    if ("заявк" in q_low) and (len(q_low) <= 30):
-        trigger = q_low.startswith(("подать заявк", "заявк", "хочу заявк", "как заявк")) \
-            or ("пост" in q_low) or ("зам" in q_low) or ("лидер" in q_low)
+    if ("заяв" in q_low) and (len(q_low) <= 30):
+        tokens = set(q_low.split())
+        trigger = q_low.startswith(("подать заявк", "подать заявл", "хочу заявк", "заявк", "заявиться", "заявля")) \
+            or bool(tokens & {"заявка", "заявку", "заявки", "заявление", "заявиться", "заявиться?"}) \
+            or bool(tokens & {"пост", "зам", "замы", "зама", "заместитель", "заместителя",
+                              "лидер", "лидера", "лидеры", "лидерам"}) \
+            or ("заявк" in q_low and ("зам" in q_low or "лидер" in q_low))
         if trigger:
             kb = types.InlineKeyboardMarkup()
             kb.add(types.InlineKeyboardButton("📝 Подать заявку", callback_data="apply"))
@@ -2328,8 +2361,8 @@ def on_text(message):
                 message.chat.id,
                 "Не нашла подходящих пунктов 🤔\n\nПопробуй переформулировать или выбери раздел в меню. "
                 "Сложные случаи (споры с администрацией, апелляции) решаются через репорт /rep в игре "
-                "или на форуме: https://forum.matrp.ru",
-                reply_markup=main_menu_keyboard(),
+                "или <a href=\"https://forum.matrp.ru/\">НА ФОРУМЕ</a>.",
+                reply_markup=main_menu_keyboard(), parse_mode="HTML",
             )
     except Exception as e:
         print("Ошибка ответа:", repr(e), flush=True)
