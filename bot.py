@@ -2158,20 +2158,23 @@ def apply_finish(chat_id):
     lines = ["📝 <b>" + _esc(form["title"]) + "</b>", ""]
     for q in qs:
         if q.get("section"):
-            lines += ["", "━━ <b>" + _esc(q["section"]) + "</b> ━"]
+            lines += ["", "━━ <b>" + _esc(q["section"]) + "</b> ━", ""]
         label = q.get("label") or q["q"]
         if q["type"] == "photo":
             link = apply_push_photo(APPS_CHANNEL_ID, vals[q["key"]], label) if APPS_CHANNEL_ID else None
+            lines.append(f"<b>📸 {_esc(label)}:</b>")
             if link:
-                lines.append('📸 ' + _esc(label) + ': <a href="' + link + '">смотреть скриншот</a>')
+                lines.append(f'<a href="{link}">смотреть скриншот</a>')
             else:
-                lines.append(f"📸 {_esc(label)}: прикреплено ниже")
+                lines.append("прикреплено ниже")
                 photo_fids.append((vals[q["key"]], label))
         elif q.get("spoiler"):
-            lines.append(f"▫️ {_esc(label)}:")
+            lines.append(f"<b>{_esc(label)}:</b>")
             lines.append(f'[SPOILER="{q["spoiler"]}"]{_esc(vals.get(q["key"], "—"))}[/SPOILER]')
         else:
-            lines.append(f"▫️ {_esc(label)}: {_esc(vals.get(q['key'], '—'))}")
+            lines.append(f"<b>{_esc(label)}:</b>")
+            lines.append(_esc(vals.get(q["key"], "—")))
+        lines.append("")
     final = "\n".join(lines).replace("\n\n\n", "\n\n")
     if len(final) > MAX_MESSAGE_LEN - 20:
         final = final[:MAX_MESSAGE_LEN - 21] + "…"
