@@ -1,6 +1,7 @@
 # -*- coding: utf-8 -*-
 """Обновление базы правил Матрешки: перекачивает kb_data.json с support.matrp.ru и forum.matrp.ru."""
 import json
+import os
 import re
 import ssl
 import time
@@ -19,56 +20,6 @@ def get(url):
     req = urllib.request.Request(url, headers={"User-Agent": UA})
     with urllib.request.urlopen(req, timeout=40, context=CTX) as r:
         return r.read().decode("utf-8", "replace")
-
-
-def collect_kb():
-    from concurrent.futures import ThreadPoolExecutor, as_completed
-    main_html = get("https://support.matrp.ru/hc/knowledge_base/ru")
-    cat_links = set(re.findall(r'/hc/knowledge_base/ru/categories/([a-z0-9_\-]+)', main_html))
-    pat = re.compile(r'href="(/hc/knowledge_base/articles/\d+-[^"]*)"')
-    links = []
-    for cat in sorted(cat_links):
-        page = 1
-        seen = set()
-        while True:
-            u = f"https://support.matrp.ru/hc/knowledge_base/ru/categories/{cat}" + (f"/page-{page}" if page > 1 else "")
-            try:
-                html = get(u)
-            except Exception:
-                break
-            found = pat.findall(html)
-            new = [f for f in found if f not in seen]
-            if not new:
-                break
-            for f in new:
-                seen.add(f)
-                links.append((cat, f))
-            page += 1
-    print(f"  статей на выборку — {len(links)}", flush=True)
-
-    def one(item):
-        cat, link = item
-        try:
-            html = get("https://support.matrp.ru" + link)
-            soup = bs4.BeautifulSoup(html, "html.parser")
-            title = next((h1.get_text(strip=True) for h1 in soup.find_all(["h1", "h2"])
-                          if h1.get_text(strip=True) and h1.get_text(strip=True) != "МАТРЕШКА RP"), link)
-            art = soup.find("article") or soup.find("main") or soup.body
-            text = art.get_text("\n", strip=True) if art else ""
-            if len(text.strip()) <= 50:
-                return None
-            return {"category": cat, "category_title": cat, "title": title,
-                    "url": "https://support.matrp.ru" + link, "text": text}
-        except Exception as e:
-            print("  skip", link, repr(e)[:70], flush=True)
-            return None
-
-    docs = []
-    with ThreadPoolExecutor(max_workers=8) as pool:
-        for r in as_completed([pool.submit(one, i) for i in links]):
-            if r.result():
-                docs.append(r.result())
-    return docs
 
 
 def collect_kb():
@@ -266,7 +217,6 @@ def git_checkpoint(kb, msg):
 
 
 if __name__ == "__main__":
-    import os
     out = "kb_data.json"
     existing = []
     if os.path.exists(out):
