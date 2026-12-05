@@ -1920,37 +1920,146 @@ FORMS = {
     "deputy": {
         "title": "Заявка на пост заместителя лидера",
         "questions": [
-            {"q": "Ваш Игровой Никнейм", "type": "text", "section": "IC ИНФОРМАЦИЯ"},
-            {"q": "Ваш игровой уровень (от 5+)", "type": "text"},
-            {"q": "Скриншот вашей статистики игрового аккаунта", "type": "photo",
+            {"key": "nick", "q": "Ваш Игровой Никнейм", "type": "text", "section": "IC ИНФОРМАЦИЯ"},
+            {"key": "level", "q": "Ваш игровой уровень (от 5+)", "type": "text"},
+            {"key": "stat", "q": "Скриншот вашей статистики игрового аккаунта", "type": "photo",
              "help": "Где найти: меню паузы → «Меню персонажа» (иконка под мини-картой) или команда /stats. "
                      "На скрине должно быть видно: твой ник, уровень и вся статистика. "
                      "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614389-"},
-            {"q": "Скриншот вашего военного билета", "type": "photo",
+            {"key": "bilet", "q": "Скриншот вашего военного билета", "type": "photo",
              "help": "Где найти: радиальное меню (иконка под мини-картой) → «Показать военный билет», "
                      "или команда /armybilet. Заскринь документ целиком. "
                      "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614539-"},
-            {"q": "Скриншот истории наказаний", "type": "photo",
+            {"key": "nakaz", "q": "Скриншот истории наказаний", "type": "photo",
              "help": "Где найти: меню паузы → «Администрация» → «История наказаний». "
                      "На скрине должен быть весь список. "
                      "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614563-"},
-            {"q": "Расскажите о себе (биография) — минимум 5 полноценных предложений", "type": "text"},
-            {"q": "Имелись ли варны / баны (если да, то за что)", "type": "text"},
-            {"q": "В какой организации состоите на данный момент (и должность)", "type": "text"},
-            {"q": "Готовы ли вы попасть в ОЧС фракций, если не отстоите 7 дней?", "type": "text"},
-            {"q": "Ваше Имя", "type": "text", "section": "OOC ИНФОРМАЦИЯ"},
-            {"q": "Ваш возраст", "type": "text"},
-            {"q": "Часовой пояс", "type": "text"},
-            {"q": "Почему именно Вы должны занять данный пост", "type": "text"},
-            {"q": "Были ли ранее заместителем на нашем проекте", "type": "text"},
-            {"q": "Страна и город проживания", "type": "text"},
-            {"q": "Ваш средний суточный онлайн", "type": "text"},
-            {"q": "Опыт игры в CRMP", "type": "text"},
-            {"q": "Ваши улучшения (минимум 5)", "type": "text"},
-            {"q": "Ссылка на вашу страничку ВК", "type": "text"},
+            {"key": "bio", "label": "Биография", "type": "auto"},
+            {"key": "warns", "q": "Имелись ли варны / баны (если да, то за что)", "type": "text"},
+            {"key": "org", "q": "В какой организации состоите на данный момент (и должность)", "type": "text"},
+            {"key": "ochs", "q": "Готовы ли вы попасть в ОЧС фракций, если не отстоите 7 дней?", "type": "text"},
+            {"key": "name", "label": "Ваше Имя", "type": "auto", "section": "OOC ИНФОРМАЦИЯ"},
+            {"key": "age", "label": "Ваш возраст", "type": "auto"},
+            {"key": "tz", "q": "Часовой пояс", "type": "text"},
+            {"key": "why", "label": "Почему именно Вы должны занять данный пост", "type": "auto"},
+            {"key": "was_dep", "q": "Были ли ранее заместителем на нашем проекте", "type": "text"},
+            {"key": "city", "q": "Страна и город проживания", "type": "text"},
+            {"key": "online", "q": "Ваш средний суточный онлайн", "type": "text"},
+            {"key": "crmp", "q": "Опыт игры в CRMP", "type": "text"},
+            {"key": "upgrades", "q": "Ваши улучшения (минимум 5)", "type": "text"},
+            {"key": "vk", "q": "Ссылка на вашу страничку ВК", "type": "text"},
         ],
     },
 }
+
+import random
+
+TRANSLIT_MAP = {
+    "a": "а", "b": "б", "c": "к", "d": "д", "e": "е", "f": "ф", "g": "г", "h": "х",
+    "i": "и", "j": "дж", "k": "к", "l": "л", "m": "м", "n": "н", "o": "о", "p": "п",
+    "q": "к", "r": "р", "s": "с", "t": "т", "u": "у", "v": "в", "w": "в", "x": "кс",
+    "y": "и", "z": "з",
+}
+
+
+def translit_name(nick):
+    """Ruthless_Mogul -> Рутхлесс Могул."""
+    nick = (nick or "").strip() or "Игрок"
+    words, cur = [], ""
+    for ch in nick:
+        if ch in "_-. ":
+            if cur:
+                words.append(cur)
+                cur = ""
+        elif ch.isupper() and cur and cur[-1].islower():
+            words.append(cur)
+            cur = ch.lower()
+        else:
+            cur += ch.lower()
+    if cur:
+        words.append(cur)
+    digraphs = {"sh": "ш", "ch": "ч", "zh": "ж", "ph": "ф", "ck": "к"}
+    out = []
+    for w in words:
+        s = ""
+        i = 0
+        while i < len(w):
+            pair = w[i:i + 2]
+            if pair in digraphs:
+                s += digraphs[pair]
+                i += 2
+                continue
+            ch = w[i]
+            if ch.isdigit():
+                s += ch
+            else:
+                s += "й" if (ch == "y" and i == len(w) - 1) else TRANSLIT_MAP.get(ch, ch)
+            i += 1
+        if s:
+            out.append(s[0].upper() + s[1:])
+    return " ".join(out) or nick
+
+
+def _extract_level(text):
+    digits = "".join(ch for ch in (text or "") if ch.isdigit())
+    try:
+        return int(digits)
+    except ValueError:
+        return 5
+
+
+def age_from_level(level):
+    return max(18, min(45, 17 + level))
+
+
+BIO_TEMPLATES = [
+    "{name}, {age} лет. Родился в небольшом городе в обычной семье, рано начал самостоятельную "
+    "жизнь и искал общество людей, которые держат слово. Перебрался в крупный город, где втянулся "
+    "в местную жизнь: работа, знакомства, свои законы. Со временем поднялся до {lvl}-го уровня, "
+    "освоил вождение и стрельбу, наработал связи и репутацию. Не спешу с выводами о людях, но за "
+    "своих стою до конца. Хочу расти дальше и занять серьёзное место в организации.",
+
+    "{name}, {age} лет. Вырос на окраине большого города и с юности привык зарабатывать сам: "
+    "подработки, дальние поездки, первые серьёзные дела. Постепенно вошёл в круг людей, для "
+    "которых репутация значит больше денег. Сейчас у меня {lvl}-й уровень, уверенное вождение, "
+    "меткая стрельба и холодная голова в критических ситуациях. Правила этого мира знаю и "
+    "уважаю, но из-под контроля не выхожу. Ищу организацию, где смогу применить опыт и расти "
+    "вверх по рангам.",
+
+    "{name}, {age} лет. Начинал с самых низов: случайные заработки, случайные знакомые — и "
+    "постепенное понимание того, как всё устроено в этом городе. Собственный опыт научил меня "
+    "главному: держись команды, думай на шаг вперёд и не бери на себя чужих грехов. За время "
+    "игры вырос до {lvl}-го уровня и наработал практические навыки: вождение, стрельба, "
+    "переговоры. Веду себя сдержанно, но в деле я надёжный человек. Хочу занять место, где смогу "
+    "отвечать за результат, а не просто числиться в составе.",
+]
+
+WHY_TEMPLATES = [
+    "Хочу занять эту должность, потому что вижу в ней реальную работу, а не статус. У меня "
+    "стабильный онлайн ({online} в сутки) и {crmp} опыта в CRMP — правила проекта знаю в "
+    "деталях и умею отделять РП от анти-РП. Умею держать дисциплину, вести людей за собой и "
+    "решать конфликты без драмы. {dep_part} Лидер получит заместителя, на которого можно "
+    "положиться и в будни, и в разгар событий.",
+
+    "Подхожу на эту должность по делу, а не по громким словам: за плечами {crmp}, стабильные "
+    "{online} онлайн в сутки, дисциплина и уважение к правилам проекта. Знаю, как строится "
+    "работа организации изнутри — встречи, отчёты, контроль состава и связь с администрацией. "
+    "{dep_part} Не растеряюсь в стрессовой ситуации и не брошу команду в трудный момент. Готов "
+    "вкладываться в развитие организации с первого дня.",
+]
+
+
+def gen_bio(name, age, level):
+    return random.choice(BIO_TEMPLATES).format(name=name, age=age, lvl=level)
+
+
+def gen_why(online, crmp, was_dep):
+    dep = str(was_dep).lower().lstrip()
+    dep_part = ("Есть опыт заместителя на этом проекте — знаю, как устроена эта работа изнутри."
+                if dep.startswith(("да", "был")) else
+                "Опыта зама на проекте у меня нет, поэтому подойду к роли со всей ответственностью.")
+    return random.choice(WHY_TEMPLATES).format(online=online or "несколько часов",
+                                               crmp=crmp or "опыт игры", dep_part=dep_part)
 
 
 def tg_media_link(chat_id, message_id):
@@ -1975,7 +2084,8 @@ def apply_start(chat_id):
         chat_id,
         f"📝 Начинаем заявку «{FORMS['deputy']['title']}».\n\n"
         "Я задам вопросы по одному — отвечай следующим сообщением.\n"
-        "На вопросы со скриншотами пришли фото (скриншот, а не файл).\n\n"
+        "На вопросы со скриншотами пришли фото (скриншот, а не файл).\n"
+        "Биографию, имя, возраст и аргументы «почему именно ты» я придумаю сам из твоих ответов.\n\n"
         "Отменить в любой момент: /cancel")
     apply_ask(chat_id)
 
@@ -1996,8 +2106,11 @@ def apply_ask(chat_id):
 
 def apply_advance(chat_id):
     st = APPLY_STATE[chat_id]
+    qs = FORMS[st["form"]]["questions"]
     st["step"] += 1
-    if st["step"] >= len(FORMS[st["form"]]["questions"]):
+    while st["step"] < len(qs) and qs[st["step"]]["type"] == "auto":
+        st["step"] += 1
+    if st["step"] >= len(qs):
         apply_finish(chat_id)
     else:
         apply_ask(chat_id)
@@ -2015,22 +2128,35 @@ def apply_push_photo(channel_id, file_id, label):
 def apply_finish(chat_id):
     st = APPLY_STATE.pop(chat_id)
     form = FORMS[st["form"]]
-    qs, answers = form["questions"], st["answers"]
+    qs, asked = form["questions"], st["answers"]
+    vals, ai = {}, 0
+    for q in qs:
+        if q["type"] == "auto":
+            continue
+        if ai < len(asked):
+            vals[q["key"]] = asked[ai]
+        ai += 1
+    name = translit_name(vals.get("nick", ""))
+    level = _extract_level(vals.get("level", ""))
+    vals["name"] = name
+    vals["age"] = str(age_from_level(level))
+    vals["bio"] = gen_bio(name, age_from_level(level), level)
+    vals["why"] = gen_why(vals.get("online", ""), vals.get("crmp", ""), vals.get("was_dep", ""))
     photo_fids = []
     lines = ["📝 <b>" + _esc(form["title"]) + "</b>", ""]
-    for q, a in zip(qs, answers):
+    for q in qs:
         if q.get("section"):
             lines += ["", "━━ <b>" + _esc(q["section"]) + "</b> ━"]
+        label = q.get("label") or q["q"]
         if q["type"] == "photo":
-            label = q["q"]
-            link = apply_push_photo(APPS_CHANNEL_ID, a, label) if APPS_CHANNEL_ID else None
+            link = apply_push_photo(APPS_CHANNEL_ID, vals[q["key"]], label) if APPS_CHANNEL_ID else None
             if link:
-                lines.append(f"📸 {_esc(label)}: <a href=\"{link}\">смотреть скриншот</a>")
+                lines.append('📸 ' + _esc(label) + ': <a href="' + link + '">смотреть скриншот</a>')
             else:
                 lines.append(f"📸 {_esc(label)}: прикреплено ниже")
-                photo_fids.append((a, label))
+                photo_fids.append((vals[q["key"]], label))
         else:
-            lines.append(f"▫️ {_esc(q['q'])}: {_esc(a)}")
+            lines.append(f"▫️ {_esc(label)}: {_esc(vals.get(q['key'], '—'))}")
     final = "\n".join(lines).replace("\n\n\n", "\n\n")
     if len(final) > MAX_MESSAGE_LEN:
         final = final[:MAX_MESSAGE_LEN - 1] + "…"
