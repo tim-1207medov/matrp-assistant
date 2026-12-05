@@ -2392,6 +2392,34 @@ def upload_photo_url(file_id):
     except Exception as e:
         print("photo download fail:", repr(e), flush=True)
         return None
+    # Сначала свой хостинг: репозиторий GitHub (папка shots/),
+    # ссылка через CDN jsdelivr — работает как обычная картинка.
+    gh_token = os.environ.get("GH_TOKEN", "").strip()
+    gh_repo = os.environ.get("GITHUB_REPOSITORY", "").strip()
+    gh_branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+    if gh_token and gh_repo:
+        import base64
+        import urllib.request
+        name = time.strftime("%Y%m%d-%H%M%S") + "-" + str(random.randint(1000, 9999)) + ".jpg"
+        try:
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{gh_repo}/contents/shots/{name}",
+                method="PUT",
+                headers={
+                    "Authorization": f"Bearer {gh_token}",
+                    "Accept": "application/vnd.github+json",
+                    "User-Agent": "matrp-assistant",
+                },
+                data=json.dumps({
+                    "message": "Скриншот заявки",
+                    "content": base64.b64encode(data).decode(),
+                    "branch": gh_branch,
+                }).encode("utf-8"))
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                json.loads(resp.read().decode())
+            return f"https://cdn.jsdelivr.net/gh/{gh_repo}@{gh_branch}/shots/{name}"
+        except Exception as e:
+            print("github upload fail:", repr(e), flush=True)
     hosts = [
         ("https://catbox.moe/user/api.php",
          {"reqtype": "fileupload"},
