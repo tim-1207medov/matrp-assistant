@@ -1,5 +1,6 @@
 # -*- coding: utf-8 -*-
 """Обновление базы правил Матрешки: перекачивает kb_data.json с support.matrp.ru и forum.matrp.ru."""
+import html as _html
 import json
 import os
 import re
@@ -51,7 +52,7 @@ def collect_kb():
                 title = next((h1.get_text(strip=True) for h1 in soup.find_all(["h1", "h2"])
                               if h1.get_text(strip=True) and h1.get_text(strip=True) != "МАТРЕШКА RP"), link)
                 art = soup.find("article") or soup.find("main") or soup.body
-                text = art.get_text("\n", strip=True) if art else ""
+                text = _html.unescape(art.get_text("\n", strip=True)).replace("\xa0", " ") if art else ""
                 docs.append({"category": cat, "category_title": cat, "title": title,
                              "url": "https://support.matrp.ru" + link, "text": text})
                 time.sleep(0.2)
@@ -90,7 +91,7 @@ INCLUDE_RE = re.compile(
     r"критерии|постановлен|гайд|faq|памятк|оформлени|федеральн|лектор|лент|новост)", re.I)
 
 ORG_NAMES = ["Матрешка 01", "Правительство", "Городская Больница", "ГТРК Темп", "Полиция",
-             "СГБ", "МЧС", "Оффники", "Тамбовское", "Кавказское", "Rоссии", "Армия"]
+             "СГБ", "МЧС", "Оффники", "Тамбовское", "Кавказское", "Россия", "Армия"]
 
 ORG_SLUG2NAME = {
     "pravitelstvo-oblasti": "Правительство", "armia": "Армия",
@@ -101,6 +102,7 @@ ORG_SLUG2NAME = {
 
 
 def clean_title(t):
+    t = _html.unescape(t).replace("\xa0", " ")
     t = re.sub(r"^(ЗАКРЕПЛЕНО|ВАЖНО|ИНФОРМАЦИЯ|НЕ АКТУАЛЬНО|ОТКРЫТО|ЗАКРЫТО|ОЖИДАЕТ РЕШЕНИЯ|"
                r"ОБСУЖДЕНИЕ|\[ШАБЛОН\]|ОБЪЯВЛЕНИЕ|ГАЙД)+", "", t)
     org = None
@@ -140,11 +142,11 @@ def fetch_thread(path, keep_fn):
         html = get("https://forum.matrp.ru" + path)
         soup = bs4.BeautifulSoup(html, "html.parser")
         h = soup.select_one("h1.p-title-value")
-        title = h.get_text(strip=True) if h else ""
+        title = _html.unescape(h.get_text(strip=True).replace("\xa0", " ")) if h else ""
         if not title:
             title = soup.title.get_text(strip=True).replace("| Форум Матрешки", "").strip()
         arts = soup.select("article .message-body")
-        text = arts[0].get_text("\n", strip=True) if arts else ""
+        text = _html.unescape(arts[0].get_text("\n", strip=True)).replace("\xa0", " ") if arts else ""
         if len(text.strip()) <= 50:
             return None
         if keep_fn and not keep_fn(title):

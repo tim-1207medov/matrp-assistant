@@ -84,6 +84,7 @@ SYNONYMS = {
     "рп": "роль отыгровка",
     "rp": "роль отыгровка",
     "аim": "аим прицел",
+    "aim": "аим прицел",
     "афк": "афк отключение",
     "твинк": "твинк мультиаккаунт второй аккаунт",
     "чит": "читы стороннее по читы",
@@ -177,6 +178,7 @@ SYNONYMS.update({
     "овераунд": "овераунд овераунд",
     "игре": "игре игра игровые игров",
     "термин": "термин терминология глоссарий словарь",
+    "глоссарий": "термин терминология",
 })
 
 STOPWORDS = {
@@ -252,7 +254,7 @@ GLOSSARY = {
 
 # латинские написания → кириллические аббревиатуры (MG и МГ для поиска — разные слова!)
 LAT2CYR = {
-    "mg": "мг", "dm": "дм", "pg": "пг", "tk": "тк", "rk": "рк", "gm": "гм",
+    "mg": "мг", "dm": "дм", "aim": "аим", "aimbot": "аим", "pg": "пг", "tk": "тк", "rk": "рк", "gm": "гм",
     "sk": "ск", "db": "дб", "bh": "бх", "sh": "сх", "ff": "фф", "ck": "цк",
     "urp": "урп", "nrp": "нрп", "orp": "орп", "tdm": "тдм", "mdm": "мдм",
     "pk": "пк", "fck": "фцк", "ooc": "оос", "ic": "ик", "fr": "фр", "fm": "фм",
@@ -1059,7 +1061,11 @@ def on_callback(call):
             bot.edit_message_text(f"Раздел «{label}». Выбери тему:", call.message.chat.id,
                                   call.message.message_id, reply_markup=cat_keyboard(cat_key, 0))
         elif data.startswith("art:"):
-            di = int(data[4:])
+            try:
+                di = int(data[4:])
+            except ValueError:
+                bot.answer_callback_query(call.id)
+                return
             send_doc(call.message.chat.id, di)
             bot.answer_callback_query(call.id)
             return
@@ -1109,13 +1115,16 @@ def menu_btn():
 
 
 ROUTES = [
-    (re.compile(r"\bук\b|\bкоап\b|\bфп\b|уголов|административн"), "ук рф, коап, фп"),
     (re.compile(r"жалоб.*администрац|администрац.*жалоб|жалоб.{0,15}админ|на админ"), "жалобы на администрацию"),
     (re.compile(r"вступ.{0,20}опг|опг.{0,20}вступ|вступ.{0,20}банд|вступ.{0,20}гетто|вступ.{0,20}нелегаль"), "вступление в опг"),
     (re.compile(r"вступ.{0,20}(полиц|фрак|армия|больниц|правительств|сгб|мчс|гтрк)"), "вступление во фракцию"),
     (re.compile(r"жалоб.*лидер|лидер.*жалоб"), "жалобы на лидеров"),
     (re.compile(r"обжаловать|обжалование|снять наказание|как вернуть"), "обжалования наказаний"),
     (re.compile(r"правила?\s+сервер\w*"), "общие правила серверов"),
+    (re.compile(r"\bглоссарий\b|\bсправочник\b"), "терминах"),
+    (re.compile(r"\bкоап\b|кодекс\s+об\s+административн|административн"), "полиция — коап"),
+    (re.compile(r"\bфп\b|федеральн\w*\s+постановлен"), "полиция — федеральное постановление"),
+    (re.compile(r"\bук\b|уголовн"), "полиция — ук рф"),
     (re.compile(r"жалоб"), "жалобы на игроков"),
 ]
 
@@ -1307,7 +1316,7 @@ def org_list_answer(q):
                             "\n".join("• " + n for n in names))
     if not sections:
         return None
-    tail_txt = ("Подробности по любой из них: спросите про организацию по имени — "
+    tail_txt = ("Подробности по любой из них: спроси про организацию по имени — "
                 "например, «что такое ОПГ Оффники» или «система повышения в МЧС».")
     return "\n\n".join(sections) + "\n\n" + tail_txt
 
@@ -1347,7 +1356,7 @@ def nav_answer(q):
         return "\n".join([
             f"📍 {doc['title']}",
             body,
-            "Конкретное место: откройте карту → иконка навигатора справа внизу → выберите локацию — на карте появится метка.",
+            "Конкретное место: открой карту → иконка навигатора справа внизу → выбери локацию — на карте появится метка.",
             f"Источник: {doc['url']}"])
     start = hit
     for j in range(hit, -1, -1):
@@ -1364,10 +1373,10 @@ def nav_answer(q):
     section = "\n".join(lines[start:end]).strip()
     return "\n".join([
         f"📍 {doc['title']}",
-        "Место, о котором вы спросили, есть в GPS-навигаторе:",
+        "Это место есть в GPS-навигаторе:",
         section,
         "",
-        "Как добраться: откройте карту → иконка навигатора справа внизу → выберите место — на карте появится метка, двигайтесь по ней.",
+        "Как добраться: открой карту → иконка навигатора справа внизу → выбери место — на карте появится метка, двигайся по ней.",
         f"Источник: {doc['url']}"])
 
 
@@ -1411,7 +1420,7 @@ def _section_starts(lines):
     for i, ln in enumerate(lines):
         s = ln.strip()
         low = s.lower()
-        if len(s) <= 40 and (SECTION_RE.match(s) or low.startswith(("ук ", "укрф", "коап", "крап", "фп"))):
+        if len(s) <= 64 and (SECTION_RE.match(s) or low.startswith(("ук ", "укрф", "коап", "крап", "фп"))):
             starts.append((i, _code_of(s)))
     return starts
 
@@ -1455,7 +1464,7 @@ def extract_clauses(text, nums, arts, code=None):
                 j = i + 1
                 while j < len(lines):
                     s2 = lines[j].strip()
-                    if s2 and (CLAUSE_HEAD.match(s2) or RULE_HEAD.match(s2) or ARTICLE_HEAD.match(s2)):
+                    if s2 and (CLAUSE_HEAD.match(s2) or RULE_HEAD.match(s2) or ARTICLE_HEAD.match(s2) or SECTION_RE.match(s2)):
                         break
                     block.append(lines[j])
                     j += 1
@@ -1467,7 +1476,10 @@ def extract_clauses(text, nums, arts, code=None):
                         body = body[len(n_full) + 1:].strip()
                     elif body.startswith(n_full):
                         body = body[len(n_full):].strip()
-                chapter.append((hdr, s.rstrip("."), body))
+                # номер пункта — только сам номер, иначе текст строки дублировался
+                sub_num = (full.group(0).strip().rstrip(".") if full
+                           else (s.split()[0].rstrip(".") if s.split() else s.rstrip(".")))
+                chapter.append((hdr, sub_num, body))
             if chapter:
                 parts = []
                 dotted = [c for c in chapter if re.match(r"^\d+\.\d+", c[1])]
@@ -1483,7 +1495,7 @@ def extract_clauses(text, nums, arts, code=None):
             continue
         for i, ln in enumerate(lines):
             s = ln.strip()
-            if not s.startswith(head):
+            if not (s.startswith(head) or s.startswith(num + " ")):
                 continue
             if code and not _sec_ok(i):
                 continue
@@ -1491,12 +1503,19 @@ def extract_clauses(text, nums, arts, code=None):
             j = i + 1
             while j < len(lines):
                 s2 = lines[j].strip()
-                if s2 and (CLAUSE_HEAD.match(s2) or RULE_HEAD.match(s2) or ARTICLE_HEAD.match(s2)):
+                if s2 and (CLAUSE_HEAD.match(s2) or RULE_HEAD.match(s2) or ARTICLE_HEAD.match(s2) or SECTION_RE.match(s2)):
                     break
                 block.append(lines[j])
                 j += 1
             body = " ".join(x.strip() for x in block).strip()
-            if body.startswith(head):
+            fm = CLAUSE_HEAD.match(s) or RULE_HEAD.match(s)
+            if fm:
+                n_full = fm.group(0).strip().rstrip(".")
+                for pref in (n_full + ".", n_full):
+                    if body.startswith(pref):
+                        body = body[len(pref):].strip()
+                        break
+            elif body.startswith(head):
                 body = body[len(head):].strip()
             out.append(("пункт", num, body))
             break
@@ -1506,7 +1525,7 @@ def extract_clauses(text, nums, arts, code=None):
                 block = [ln]
                 j = i + 1
                 while j < len(lines):
-                    if ARTICLE_HEAD.match(lines[j].strip()):
+                    if ARTICLE_HEAD.match(lines[j].strip()) or SECTION_RE.match(lines[j].strip()):
                         break
                     block.append(lines[j])
                     j += 1
@@ -1719,8 +1738,11 @@ def answer_for(q):
                     f"Источник: {d0['url']}"), menu_btn()
         if len(uniq) > 1:
             where = "; ".join(d0["title"] for d0, *_ in uniq[:3])
-            return (f"Пункт {', '.join(nums) if nums else '—'} есть в нескольких документах: "
-                    f"{where}. Уточни, какой документ нужен — например «Общие правила {nums[0] if nums else ''}»."), menu_btn()
+            if nums:
+                return (f"Пункт {', '.join(nums)} есть в нескольких документах: "
+                        f"{where}. Уточни, какой документ нужен — например «Общие правила {nums[0]}»."), menu_btn()
+            return (f"Статья {', '.join(str(a) for a in arts)} есть в нескольких документах: "
+                    f"{where}. Уточни, из какого кодекса — например «УК статья {arts[0]}»."), menu_btn()
         if arts:
             return ("Уточни, из какого документа статья — например "
                     "«УК статья 3» или «Устав полиции статья 5»."), menu_btn()
@@ -1797,7 +1819,7 @@ def answer_for(q):
                 btn.add(types.InlineKeyboardButton("📖 " + clip(t, 40),
                                                    callback_data=f"art:{di}"))
             lines.append("")
-            lines.append("Если не угадали — сформулируйте вопрос иначе, напишите /rep или на forum.matrp.ru.")
+            lines.append("Если не угадали — сформулируй вопрос иначе, напиши /rep или на форум: forum.matrp.ru.")
             return "\n".join(lines), btn
         return None, None
     best = results[0]["score"]
@@ -1854,7 +1876,7 @@ def answer_for(q):
     matched_now = [t for t in query_tokens(q) if token_in(t, c["tokset"])]
     if len(matched_now) < 2:
         lines.append("")
-        lines.append("Если это не то, что вы искали — сформулируйте вопрос иначе или напишите /rep.")
+        lines.append("Если это не то, что нужно — переформулируй вопрос или напиши /rep.")
     return "\n\n".join(lines), kb_btn
 
 
@@ -1864,11 +1886,33 @@ def on_text(message):
     if not q:
         return
     q = q[:500]   # защита от подвешивания поиска очень длинным текстом
+    q_low = q.lower().strip(" !.,-")
+    # короткая болтовня — без поиска по базе
+    if q_low in {"привет", "здравствуй", "здравствуйте", "ку", "хай", "hi", "hello", "салют", "йо", "прив"}:
+        bot.send_message(message.chat.id,
+                         "Привет! Я отвечаю на вопросы по правилам Matreshka RP 👋 Напиши вопрос текстом или выбери раздел в меню.",
+                         reply_markup=main_menu_keyboard())
+        return
+    if q_low in {"спасибо", "спс", "спасиб", "пасиб", "пасибо", "благодарю", "спасибо большое", "спасибо огромное"}:
+        bot.send_message(message.chat.id, "Пожалуйста! Если появятся вопросы — обращайся 🙂", reply_markup=menu_btn())
+        return
+    if q.startswith("/"):
+        if q_low.rstrip(" ") in {"/rep", "/report"}:
+            bot.send_message(message.chat.id,
+                             "«/rep» — это команда внутри игры: напиши её в игровом чате, чтобы позвать администрацию.\n\n"
+                             "А мне можно просто писать вопросы по правилам — например «как подать жалобу на админа».",
+                             reply_markup=main_menu_keyboard())
+        else:
+            bot.send_message(message.chat.id,
+                             "Такой команды у меня нет — /start откроет меню.\n\n"
+                             "А вопросы по правилам пиши просто текстом, без слэша.",
+                             reply_markup=main_menu_keyboard())
+        return
     try:
         print("Вопрос:", q[:100], flush=True)
         answer, extra_btn = answer_for(q)
 
-        if GEMINI_API_KEY:
+        if GEMINI_API_KEY and not answer:
             try:
                 context = KB.top_context(q)
                 answer = ask_gemini(q, context)
