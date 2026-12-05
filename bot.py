@@ -2173,8 +2173,9 @@ def apply_finish(chat_id):
         else:
             lines.append(f"▫️ {_esc(label)}: {_esc(vals.get(q['key'], '—'))}")
     final = "\n".join(lines).replace("\n\n\n", "\n\n")
-    if len(final) > MAX_MESSAGE_LEN:
-        final = final[:MAX_MESSAGE_LEN - 1] + "…"
+    if len(final) > MAX_MESSAGE_LEN - 20:
+        final = final[:MAX_MESSAGE_LEN - 21] + "…"
+    final = "[CENTER]" + final + "[/CENTER]"
     try:
         bot.send_message(chat_id, final, parse_mode="HTML", disable_web_page_preview=True)
     except Exception as e:
