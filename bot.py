@@ -2029,6 +2029,8 @@ def answer_for(q):
 APPS_CHANNEL_ID = os.environ.get("APPS_CHANNEL_ID", "").strip()
 UPLOAD_TIMEOUT = int(os.environ.get("UPLOAD_TIMEOUT", "60"))
 APPLY_STATE = {}  # chat_id -> состояние мастера заявок
+import threading
+PHOTO_LOCK = threading.Lock()  # фото обрабатываются по одному: альбом из 2 скринов не путается
 
 
 def _esc(s):
@@ -2600,11 +2602,17 @@ def apply_finish(chat_id):
             if not val or val == "—" or val == "(пропущено)":
                 continue
             lines.append(f"<b>📸 {_esc(label)}:</b>")
-            if str(val).startswith("http"):
-                # кликабельная ссылка в форме: <a href="...">СЛОВО</a> —
-                # слово повторяет то, что бот просил (ПАСПОРТ, ЛИЦЕНЗИИ и т.д.)
-                word = f.get("photo_word") or _photo_word(label)
-                lines.append(_esc(f'<a href="{val}">{word}</a>'))
+            # кликабельные ссылки в форме: <a href="...">СЛОВО</a> —
+            # слово повторяет то, что бот просил (ПАСПОРТ, ЛИЦЕНЗИИ и т.д.), второй и далее — с номером
+            word = f.get("photo_word") or _photo_word(label)
+            links = [l for l in st.get("photo_links", {}).get(label, [])
+                     if l and str(l).startswith("http")]
+            if not links and str(val).startswith("http"):
+                links = [val]
+            if links:
+                for idx, lk in enumerate(links):
+                    w = word if idx == 0 else f"{word} {idx + 1}"
+                    lines.append(_esc(f'<a href="{lk}">{w}</a>'))
             else:
                 link = apply_push_photo(APPS_CHANNEL_ID, val, label) if APPS_CHANNEL_ID else None
                 if link:
@@ -2693,6 +2701,48 @@ def on_document(message):
 
 
 @bot.message_handler(content_types=["photo"])
+def _accept_photo(chat_id, f, fid, extra=False):
+    """Приём скриншота: загрузка, ссылка, готовый код. extra=True — добавка к уже отвеченному пункту."""
+    st = APPLY_STATE[chat_id]
+    label = f["label"]
+    st.setdefault("photo_links", {}).setdefault(label, [])
+    st.setdefault("photo_fids", []).append((fid, label))
+    try:
+        bot.send_chat_action(chat_id, "typing")
+    except Exception:
+        pass
+    link, err = upload_photo_url(fid)
+    if not link and APPS_CHANNEL_ID:
+        link = apply_push_photo(APPS_CHANNEL_ID, fid, label)
+    word = f.get("photo_word") or _photo_word(label)
+    if link:
+        st["photo_links"][label].append(link)
+        st["vals"][label] = link
+        n = len(st["photo_links"][label])
+        suffix = f" {n}" if n > 1 else ""
+        if extra:
+            bot.send_message(
+                chat_id,
+                f"✅ Добавил ещё один скрин к «{word}».\n\n🔗 Ссылка:\n{link}\n\n"
+                f"Код:\n<a href=\"{link}\">{word}{suffix}</a>")
+        else:
+            bot.send_message(
+                chat_id,
+                f"✅ Скриншот принят.\n\n🔗 Ссылка:\n{link}\n\n"
+                f"Готовый код для формы (попадёт в заявку автоматически):\n"
+                f'<a href="{link}">{word}{suffix}</a>')
+    else:
+        st["photo_links"][label].append(None)
+        st["vals"][label] = fid
+        who = "Дополнительный скрин к «" + word + "» принят — встанет приложением." if extra \
+            else "✅ Скриншот принят — он встанет в собранную заявку."
+        bot.send_message(
+            chat_id,
+            who + "\n(Прямую ссылку сделать не удалось: " + str(err) + ". "
+            "Если нужен именно линк — загрузи скрин вручную, например на postimages.org, "
+            "и пришли мне ссылку.)")
+
+
 def on_photo(message):
     st = APPLY_STATE.get(message.chat.id)
     if not st:
@@ -2704,36 +2754,30 @@ def on_photo(message):
         bot.send_message(message.chat.id,
                          "Сначала пришли форму заявки текстом (скопируй пункты с форума) 📝")
         return
-    f = st["fields"][st["ask"][st["step"]]]
-    if f["type"] != "photo":
-        bot.send_message(message.chat.id, "На этот вопрос жду текст ✍️. Скриншоты пригодятся дальше.")
-        return
     fid = message.photo[-1].file_id
-    st["vals"][f["label"]] = fid
-    st.setdefault("photo_fids", []).append((fid, f["label"]))
-    try:
-        bot.send_chat_action(message.chat.id, "typing")
-    except Exception:
-        pass
-    link, err = upload_photo_url(fid)
-    if not link and APPS_CHANNEL_ID:
-        link = apply_push_photo(APPS_CHANNEL_ID, fid, f["label"])
-    if link:
-        st["vals"][f["label"]] = link
-        word = f.get("photo_word") or _photo_word(f["label"])
-        bot.send_message(
-            message.chat.id,
-            f"✅ Скриншот принят.\n\n🔗 Ссылка:\n{link}\n\n"
-            f"Готовый код для формы (попадёт в заявку автоматически):\n"
-            f'<a href="{link}">{word}</a>')
-    else:
-        bot.send_message(
-            message.chat.id,
-            "✅ Скриншот принят — он встанет в собранную заявку.\n"
-            f"(Прямую ссылку сделать не удалось: {err}. "
-            "Если нужен именно линк — загрузи скрин вручную, например на postimages.org, "
-            "и пришли мне ссылку.)")
-    apply_advance(message.chat.id)
+    with PHOTO_LOCK:
+        # 1) продолжение альбома: второй и далее скрин из той же группы — добавка к тому же пункту
+        if message.media_group_id and message.media_group_id == st.get("last_mg") and st.get("last_mg_field"):
+            f = st["fields"].get(st["last_mg_field"]) if isinstance(st.get("fields"), dict) else None
+            if f is None:
+                f = next((x for x in st["fields"] if x["label"] == st["last_mg_field"]), None)
+            if f is not None and f["type"] == "photo":
+                _accept_photo(message.chat.id, f, fid, extra=True)
+                return
+        # 2) ответ на текущий фото-вопрос
+        f = st["fields"][st["ask"][st["step"]]]
+        if f["type"] == "photo":
+            st["last_mg"] = message.media_group_id
+            st["last_mg_field"] = f["label"]
+            _accept_photo(message.chat.id, f, fid, extra=False)
+            apply_advance(message.chat.id)
+            return
+        # 3) отдельный доп. скрин к предыдущему фото-пункту
+        prev_f = st["fields"][st["ask"][st["step"] - 1]] if st["step"] > 0 else None
+        if prev_f is not None and prev_f["type"] == "photo":
+            _accept_photo(message.chat.id, prev_f, fid, extra=True)
+            return
+        bot.send_message(message.chat.id, "На этот вопрос жду текст ✍️. Скриншоты пригодятся дальше.")
 
 
 @bot.message_handler(content_types=["text"])
@@ -2779,6 +2823,17 @@ def on_text(message):
                 return
             apply_start(message.chat.id, form=form)
             return
+        # доп. ссылка к предыдущему фото-пункту (скрин загружен вручную)
+        if q.startswith("http") and st["step"] > 0:
+            pf = st["fields"][st["ask"][st["step"] - 1]]
+            if pf["type"] == "photo":
+                st.setdefault("photo_links", {}).setdefault(pf["label"], []).append(q.strip())
+                word = pf.get("photo_word") or _photo_word(pf["label"])
+                n = len(st["photo_links"][pf["label"]])
+                bot.send_message(message.chat.id,
+                                 f"✅ Добавил ссылку к «{word}».\nКод:\n"
+                                 f'<a href="{q.strip()}">{word + (" " + str(n) if n > 1 else "")}</a>')
+                return
         f = st["fields"][st["ask"][st["step"]]]
         if f["type"] == "photo":
             if q_low in {"пропустить", "пропуск", "пропусти", "нет", "не надо", "не нужно", "скип"}:
@@ -2786,6 +2841,7 @@ def on_text(message):
                 apply_advance(message.chat.id)
                 return
             if q.startswith("http"):
+                st.setdefault("photo_links", {}).setdefault(f["label"], []).append(q.strip())
                 st["vals"][f["label"]] = q.strip()
                 bot.send_message(message.chat.id, "✅ Ссылку принял — она встанет в заявку.")
                 apply_advance(message.chat.id)
