@@ -1934,14 +1934,15 @@ FORMS = {
              "help": "Где найти: меню паузы → «Администрация» → «История наказаний». "
                      "На скрине должен быть весь список. "
                      "Гайд: https://support.matrp.ru/hc/knowledge_base/articles/1741614563-"},
-            {"key": "bio", "label": "Биография", "type": "auto"},
+            {"key": "bio", "label": "Биография", "type": "auto", "spoiler": "РП биография"},
             {"key": "warns", "q": "Имелись ли варны / баны (если да, то за что)", "type": "text"},
             {"key": "org", "q": "В какой организации состоите на данный момент (и должность)", "type": "text"},
             {"key": "ochs", "q": "Готовы ли вы попасть в ОЧС фракций, если не отстоите 7 дней?", "type": "text"},
             {"key": "name", "label": "Ваше Имя", "type": "auto", "section": "OOC ИНФОРМАЦИЯ"},
             {"key": "age", "label": "Ваш возраст", "type": "auto"},
             {"key": "tz", "q": "Часовой пояс", "type": "text"},
-            {"key": "why", "label": "Почему именно Вы должны занять данный пост", "type": "auto"},
+            {"key": "why", "label": "Почему именно Вы должны занять данный пост", "type": "auto",
+             "spoiler": "ПОЧЕМУ ИМЕННО Я"},
             {"key": "was_dep", "q": "Были ли ранее заместителем на нашем проекте", "type": "text"},
             {"key": "city", "q": "Страна и город проживания", "type": "text"},
             {"key": "online", "q": "Ваш средний суточный онлайн", "type": "text"},
@@ -2155,6 +2156,9 @@ def apply_finish(chat_id):
             else:
                 lines.append(f"📸 {_esc(label)}: прикреплено ниже")
                 photo_fids.append((vals[q["key"]], label))
+        elif q.get("spoiler"):
+            lines.append(f"▫️ {_esc(label)}:")
+            lines.append(f'[SPOILER="{q["spoiler"]}"]{_esc(vals.get(q["key"], "—"))}[/SPOILER]')
         else:
             lines.append(f"▫️ {_esc(label)}: {_esc(vals.get(q['key'], '—'))}")
     final = "\n".join(lines).replace("\n\n\n", "\n\n")
