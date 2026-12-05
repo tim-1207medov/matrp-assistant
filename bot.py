@@ -2027,6 +2027,7 @@ def answer_for(q):
 # ==== Заявки (мастер заполнения) ====
 
 APPS_CHANNEL_ID = os.environ.get("APPS_CHANNEL_ID", "").strip()
+UPLOAD_TIMEOUT = int(os.environ.get("UPLOAD_TIMEOUT", "60"))
 APPLY_STATE = {}  # chat_id -> состояние мастера заявок
 
 
@@ -2041,6 +2042,30 @@ FORM_BBCODE_RE = re.compile(r"\[/?(?:CENTER|B|I|U|S|SIZE=[^\]]*|FONT=[^\]]*|COLO
 FORM_NUM_RE = re.compile(r"^\s*(?:\d+[.)]\s*|\d+\.\d+[.)]?\s*|[•\-*▹✦]\s*)")
 FORM_PLACEHOLDER_RE = re.compile(r"напиши|написать|впиши|укажите?|ваш ответ|ответ тут|тут|здесь|пропиши|вставь|заполнить", re.I)
 FORM_SECTION_RE = re.compile(r"^(?:ic\s+|ooc\s+|rp\s+)?(информац|инфо)|^(?:ic\s+|ooc\s+)?часть\b|^(основн|дополн)|^(ooc|ic)\b\s*:?\s*$", re.I)
+
+STANDARD_PHOTOS = [
+    # (ключ для проверки дубликатов, подпись поля, подсказка, гайд, слово-ссылка)
+    ("статистика", "Скриншот статистики персонажа",
+     "Где найти: меню паузы → «Меню персонажа» (иконка под мини-картой). "
+     "На скрине должно быть видно: твой ник, уровень и вся статистика.",
+     "https://support.matrp.ru/hc/knowledge_base/articles/1741614389-", "СТАТИСТИКА"),
+    ("военный билет", "Скриншот военного билета",
+     "Где найти: радиальное меню (иконка под мини-картой) → «Показать военный билет». "
+     "Заскринь документ целиком.",
+     "https://support.matrp.ru/hc/knowledge_base/articles/1741614539-", "ВОЕННЫЙ БИЛЕТ"),
+    ("лицензии", "Скриншот лицензий",
+     "Где найти: радиальное меню (иконка под мини-картой) → «Документы» → «Лицензии». "
+     "Заскринь весь список лицензий целиком.",
+     "https://support.matrp.ru/", "ЛИЦЕНЗИИ"),
+    ("паспорт", "Скриншот паспорта",
+     "Где найти: радиальное меню (иконка под мини-картой) → «Документы» → «Паспорт». "
+     "Заскринь документ целиком.",
+     "https://support.matrp.ru/", "ПАСПОРТ"),
+    ("история наказаний", "Скриншот истории наказаний",
+     "Где найти: меню паузы → «Администрация» → «История наказаний». "
+     "На скрине должен быть весь список.",
+     "https://support.matrp.ru/hc/knowledge_base/articles/1741614563-", "ИСТОРИЯ НАКАЗАНИЙ"),
+]
 
 PHOTO_HINTS = [
     (r"статистик|аккаунт",
@@ -2060,9 +2085,14 @@ GENERIC_PHOTO_HINT = ("Пришли скриншот целиком, чтобы 
                       "https://support.matrp.ru/", "БАЗА ЗНАНИЙ")
 
 
+PHOTO_WORD_RE = re.compile(
+    r"скрин|фото|изображен|приложи|прикрепи|armybilet|/stats|/passport|"
+    r"лиценз|паспорт", re.I)
+
+
 def _classify(label):
     low = label.lower()
-    if "скрин" in low:
+    if PHOTO_WORD_RE.search(low):
         return "photo", None
     if "биограф" in low:
         return "auto", "РП биография"
@@ -2132,17 +2162,57 @@ def parse_form(text):
                     help_text, url, word = h, u, w
                     break
             f["help"], f["url"], f["link_word"] = help_text, url, word
+            m_url = re.search(r"https?://\S+", rest)
+            if m_url:
+                f["value"] = m_url.group(0)
         elif ftype == "text":
             low_l = label.lower()
             if "ник" in low_l:
                 f["help"] = "Пиши игровой ник, как он выглядит на сервере (например, Ruthless_Mogul)."
             elif "уровень" in low_l:
                 f["help"] = "Напиши просто число — текущий уровень персонажа."
+            elif "ссылк" in low_l:
+                f["help"] = "Пришли полную ссылку, которая начинается с http."
         if ftype != "photo":
             f["value"] = _form_value(label, rest)
         fields.append(f)
         if len(fields) >= FORM_LIMIT:
             break
+
+    # Формы часто забывают про скриншоты. Если в форме их мало — добавляем
+    # стандартный набор (статистика, военный билет, лицензии, паспорт,
+    # история наказаний), но без дублей. Если в одном пункте перечислено
+    # несколько скриншотов — разбиваем на отдельные вопросы.
+    def _std_hits(label):
+        low = label.lower()
+        return [k for k, pat in (
+            ("статистика", r"статистик|аккаунт|/menu|/stats"),
+            ("военный билет", r"билет|armybilet"),
+            ("лицензии", r"лиценз"),
+            ("паспорт", r"паспорт"),
+            ("история наказаний", r"наказан|варн|бан"),
+        ) if re.search(pat, low)]
+
+    if sum(1 for f in fields if f["type"] == "photo") < 3:
+        have, drop, drop_kws = set(), set(), set()
+        for idx, f in enumerate(fields):
+            if f["type"] != "photo":
+                continue
+            hits = _std_hits(f["label"])
+            if len(hits) >= 2:
+                drop.add(idx)
+                drop_kws.update(hits)
+            else:
+                have.update(hits)
+        if drop:
+            fields = [f for idx, f in enumerate(fields) if idx not in drop]
+            have -= drop_kws
+        for key, label, help_text, url, word in STANDARD_PHOTOS:
+            if key not in have:
+                fields.append({"label": label, "section": "Скриншоты", "type": "photo",
+                               "help": help_text, "url": url, "link_word": word,
+                               "value": None})
+
     return (title, fields, len(fields) >= FORM_LIMIT) if len(fields) >= 2 else None
 
 
@@ -2298,6 +2368,47 @@ def gen_improvements(org):
     return "\n".join(f"{i}. {s[0].upper() + s[1:]}." for i, s in enumerate(items, 1))
 
 
+def upload_photo_url(file_id):
+    """Скачать фото у Telegram и залить на публичный хостинг картинок.
+    Возвращает прямую ссылку (напр. https://.../фото.jpg) или None."""
+    try:
+        import requests
+        info = bot.get_file(file_id)
+        r = requests.get(f"https://api.telegram.org/file/bot{TOKEN}/{info.file_path}", timeout=60)
+        r.raise_for_status()
+        data = r.content
+    except Exception as e:
+        print("photo download fail:", repr(e), flush=True)
+        return None
+    hosts = [
+        ("https://catbox.moe/user/api.php",
+         {"reqtype": "fileupload"},
+         {"fileToUpload": ("screenshot.jpg", data, "image/jpeg")}),
+        ("https://api.pixhost.to/images",
+         {},
+         {"img": ("screenshot.jpg", data, "image/jpeg")}),
+    ]
+    for url, data_fields, files in hosts:
+        try:
+            resp = requests.post(url, data=data_fields, files=files,
+                                 headers={"User-Agent": "Mozilla/5.0"},
+                                 timeout=UPLOAD_TIMEOUT)
+            if resp.ok:
+                txt = (resp.text or "").strip()
+                if txt.startswith("http"):
+                    return txt
+                try:
+                    j = resp.json()
+                    link = (j.get("data") or {}).get("url") or j.get("directLink")
+                    if link:
+                        return link
+                except Exception:
+                    pass
+        except Exception as e:
+            print("upload host fail:", url, repr(e), flush=True)
+    return None
+
+
 def tg_media_link(chat_id, message_id):
     """Публичная ссылка на сообщение с фото (для канала-архива)."""
     try:
@@ -2328,7 +2439,9 @@ def apply_start(chat_id, form=None):
             "Отменить: /cancel")
         return
     title, fields, truncated = form
-    ask = [i for i, f in enumerate(fields) if f["type"] != "auto"]
+    ask = [i for i, f in enumerate(fields)
+           if f["type"] != "auto"
+           and not (f["type"] == "photo" and str(f.get("value") or "").startswith("http"))]
     vals = {}
     APPLY_STATE[chat_id] = {"title": title, "fields": fields, "ask": ask,
                             "step": 0, "vals": vals, "org": None, "waiting": "org"}
@@ -2363,8 +2476,8 @@ def apply_ask(chat_id):
     if f.get("url"):
         parts += ["", "📖 Гайд: <a href=\"" + _esc(f["url"]) + "\">"
                   + _esc(f.get("link_word", "ПОДРОБНЕЕ")) + "</a>"]
-    parts += ["", "📎 Пришли скриншот следующим сообщением." if f["type"] == "photo"
-              else "✍️ Напиши ответ следующим сообщением."]
+    parts += ["", "📎 Пришли скриншот следующим сообщением (или напиши «пропустить»)."
+              if f["type"] == "photo" else "✍️ Напиши ответ следующим сообщением."]
     parts += ["", "Отменить заявку: /cancel"]
     bot.send_message(chat_id, "\n".join(parts), parse_mode="HTML")
 
@@ -2437,15 +2550,19 @@ def apply_finish(chat_id):
             last_section = f["section"]
         label, val = f["label"], vals.get(f["label"]) or f.get("value") or "—"
         if f["type"] == "photo":
-            if not val or val == "—":
+            if not val or val == "—" or val == "(пропущено)":
                 continue
-            link = apply_push_photo(APPS_CHANNEL_ID, val, label) if APPS_CHANNEL_ID else None
             lines.append(f"<b>📸 {_esc(label)}:</b>")
-            if link:
-                lines.append(f'<a href="{link}">смотреть скриншот</a>')
+            if str(val).startswith("http"):
+                # прямая ссылка на скриншот — на форуме она превратится в картинку
+                lines.append(_esc(val))
             else:
-                lines.append("прикреплено ниже")
-                photo_fids.append((val, label))
+                link = apply_push_photo(APPS_CHANNEL_ID, val, label) if APPS_CHANNEL_ID else None
+                if link:
+                    lines.append(_esc(link))
+                else:
+                    lines.append("прикреплено ниже")
+                    photo_fids.append((val, label))
         elif f.get("spoiler"):
             lines.append(f"<b>{_esc(label)}:</b>")
             lines.append(f'[SPOILER="{f["spoiler"]}"]{_esc(val)}[/SPOILER]')
@@ -2542,7 +2659,28 @@ def on_photo(message):
     if f["type"] != "photo":
         bot.send_message(message.chat.id, "На этот вопрос жду текст ✍️. Скриншоты пригодятся дальше.")
         return
-    st["vals"][f["label"]] = message.photo[-1].file_id
+    fid = message.photo[-1].file_id
+    st["vals"][f["label"]] = fid
+    st.setdefault("photo_fids", []).append((fid, f["label"]))
+    try:
+        bot.send_chat_action(message.chat.id, "typing")
+    except Exception:
+        pass
+    link = upload_photo_url(fid)
+    if not link and APPS_CHANNEL_ID:
+        link = apply_push_photo(APPS_CHANNEL_ID, fid, f["label"])
+    if link:
+        st["vals"][f["label"]] = link
+        bot.send_message(
+            message.chat.id,
+            f"✅ Скриншот принят.\n\n🔗 Ссылка для заявки (вставь её в форму на форуме):\n{link}")
+    else:
+        bot.send_message(
+            message.chat.id,
+            "✅ Скриншот принят — он встанет в собранную заявку.\n"
+            "(Прямую ссылку сделать не удалось: хостинг картинок недоступен. "
+            "Если нужен именно линк — загрузи скрин вручную, например на postimages.org, "
+            "и пришли мне ссылку.)")
     apply_advance(message.chat.id)
 
 
@@ -2591,7 +2729,17 @@ def on_text(message):
             return
         f = st["fields"][st["ask"][st["step"]]]
         if f["type"] == "photo":
-            bot.send_message(message.chat.id, "На этот вопрос нужен скриншот 📎 — пришли фото (или /cancel).")
+            if q_low in {"пропустить", "пропуск", "пропусти", "нет", "не надо", "не нужно", "скип"}:
+                st["vals"][f["label"]] = "(пропущено)"
+                apply_advance(message.chat.id)
+                return
+            if q.startswith("http"):
+                st["vals"][f["label"]] = q.strip()
+                bot.send_message(message.chat.id, "✅ Ссылку принял — она встанет в заявку.")
+                apply_advance(message.chat.id)
+                return
+            bot.send_message(message.chat.id, "На этот вопрос нужен скриншот 📎 — пришли фото, "
+                                              "напиши ссылку на уже загруженный скрин или «пропустить».")
             return
         if q.strip():
             st["vals"][f["label"]] = q.strip()
