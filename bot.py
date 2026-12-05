@@ -666,14 +666,13 @@ def server_card(n):
         "Общие правила одинаковы для всех серверов. Полезные разделы:\n"
         "• 📜 Общие правила серверов\n"
         "• 📩 Правила подачи жалоб\n"
-        "• 🎖 Фракции и 🏛 Гос. организации\n\n"
+        "• 🏢 Организации этого сервера\n\n"
         "Форум и сайт откроются кнопками ниже — там гайды, обсуждения, "
         "набор в организации и статус серверов."
     )
     kb = types.InlineKeyboardMarkup(row_width=2)
     kb.add(types.InlineKeyboardButton("📜 Общие правила серверов", callback_data="cat:server_rules"))
-    if n == 1:
-        kb.add(types.InlineKeyboardButton("🏢 Организации Сервера #1", callback_data="orgs"))
+    kb.add(types.InlineKeyboardButton(f"🏢 Организации (Сервер #{n})", callback_data=f"orgs:{n}"))
     kb.add(types.InlineKeyboardButton("💬 Открыть форум", url=FORUM_URL))
     kb.add(types.InlineKeyboardButton("🖥 Открыть сайт", url=SITE_URL))
     kb.row(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"),
@@ -698,6 +697,44 @@ ORG_ILLEGAL_KEYS = [
     ("tambovskoe", "🕶 ОПГ Тамбовское"),
     ("kavkazskoe", "🕶 ОПГ Кавказское"),
 ]
+ORG_KEY2SLUG = {"gov": "pravitelstvo-oblasti", "army": "armia", "hospital": "gorodskaa-bolnica", "gtrk": "gtrk-temp", "police": "policia", "sgb": "sgb", "mchs": "mcs", "offniki": "opg-offniki", "tambovskoe": "opg-tambovskoe", "kavkazskoe": "opg-kavkazskoe"}
+ORG_FORUMS = {
+    1: {"gov": "40", "army": "42", "hospital": "45", "gtrk": "47", "police": "49", "sgb": "51", "mchs": "69", "offniki": "52", "tambovskoe": "53", "kavkazskoe": "72"},
+    2: {"gov": "41", "army": "43", "hospital": "44", "gtrk": "46", "police": "48", "sgb": "50", "mchs": "70", "offniki": "55", "tambovskoe": "54", "kavkazskoe": "71"},
+    3: {"gov": "87", "army": "88", "hospital": "89", "gtrk": "90", "police": "91", "sgb": "92", "mchs": "93", "offniki": "94", "tambovskoe": "95", "kavkazskoe": "96"},
+    4: {"gov": "113", "army": "114", "hospital": "115", "gtrk": "116", "police": "117", "sgb": "118", "mchs": "119", "offniki": "120", "tambovskoe": "121", "kavkazskoe": "122"},
+    5: {"gov": "166", "army": "167", "hospital": "168", "gtrk": "169", "police": "170", "sgb": "171", "mchs": "172", "offniki": "173", "tambovskoe": "174", "kavkazskoe": "175"},
+    6: {"gov": "197", "army": "198", "hospital": "199", "gtrk": "200", "police": "201", "sgb": "202", "mchs": "203", "offniki": "205", "tambovskoe": "206", "kavkazskoe": "207"},
+    7: {"gov": "224", "army": "225", "hospital": "226", "gtrk": "227", "police": "228", "sgb": "229", "mchs": "230", "offniki": "232", "tambovskoe": "233", "kavkazskoe": "234"},
+    8: {"gov": "252", "army": "253", "hospital": "254", "gtrk": "255", "police": "256", "sgb": "257", "mchs": "258", "offniki": "263", "tambovskoe": "264", "kavkazskoe": "265"},
+    9: {"gov": "279", "army": "280", "hospital": "281", "gtrk": "282", "police": "283", "sgb": "284", "mchs": "285", "offniki": "287", "tambovskoe": "288", "kavkazskoe": "289"},
+    10: {"gov": "306", "army": "307", "hospital": "308", "gtrk": "309", "police": "310", "sgb": "311", "mchs": "312", "offniki": "314", "tambovskoe": "315", "kavkazskoe": "316"},
+    11: {"gov": "349", "army": "350", "hospital": "351", "gtrk": "352", "police": "353", "sgb": "354", "mchs": "355", "offniki": "356", "tambovskoe": "357", "kavkazskoe": "358"},
+    12: {"gov": "372", "army": "373", "hospital": "374", "gtrk": "375", "police": "376", "sgb": "377", "mchs": "378", "offniki": "380", "tambovskoe": "381", "kavkazskoe": "382"},
+    13: {"gov": "401", "army": "402", "hospital": "403", "gtrk": "404", "police": "405", "sgb": "406", "mchs": "407", "offniki": "409", "tambovskoe": "410", "kavkazskoe": "411"},
+    14: {"gov": "429", "army": "430", "hospital": "431", "gtrk": "432", "police": "433", "sgb": "434", "mchs": "435", "offniki": "437", "tambovskoe": "438", "kavkazskoe": "439"},
+    15: {"gov": "457", "army": "458", "hospital": "459", "gtrk": "460", "police": "461", "sgb": "462", "mchs": "463", "offniki": "465", "tambovskoe": "466", "kavkazskoe": "467"},
+    16: {"gov": "483", "army": "484", "hospital": "485", "gtrk": "486", "police": "487", "sgb": "488", "mchs": "489", "offniki": "491", "tambovskoe": "492", "kavkazskoe": "493"},
+    17: {"gov": "736", "army": "737", "hospital": "738", "gtrk": "739", "police": "740", "sgb": "741", "mchs": "742", "offniki": "744", "tambovskoe": "745", "kavkazskoe": "746"},
+    18: {"gov": "1080", "army": "1081", "hospital": "1082", "gtrk": "1083", "police": "1084", "sgb": "1085", "mchs": "1086", "offniki": "1088", "tambovskoe": "1089", "kavkazskoe": "1090"},
+    19: {"gov": "1199", "army": "1200", "hospital": "1201", "gtrk": "1202", "police": "1203", "sgb": "1204", "mchs": "1205", "offniki": "1207", "tambovskoe": "1208", "kavkazskoe": "1209"},
+    20: {"gov": "1385", "army": "1386", "hospital": "1387", "gtrk": "1388", "police": "1389", "sgb": "1390", "mchs": "1391", "offniki": "1393", "tambovskoe": "1394", "kavkazskoe": "1395"},
+    21: {"gov": "1469", "army": "1470", "hospital": "1471", "gtrk": "1472", "police": "1473", "sgb": "1474", "mchs": "1475", "offniki": "1477", "tambovskoe": "1478", "kavkazskoe": "1479"},
+    22: {"gov": "1547", "army": "1548", "hospital": "1549", "gtrk": "1550", "police": "1551", "sgb": "1552", "mchs": "1553", "offniki": "1555", "tambovskoe": "1556", "kavkazskoe": "1557"},
+    23: {"gov": "1583", "army": "1584", "hospital": "1585", "gtrk": "1586", "police": "1587", "sgb": "1588", "mchs": "1589", "offniki": "1591", "tambovskoe": "1592", "kavkazskoe": "1593"},
+    24: {"gov": "1736", "army": "1737", "hospital": "1738", "gtrk": "1739", "police": "1740", "sgb": "1741", "mchs": "1742", "offniki": "1744", "tambovskoe": "1745", "kavkazskoe": "1746"},
+    25: {"gov": "1981", "army": "1982", "hospital": "1983", "gtrk": "1984", "police": "1985", "sgb": "1986", "mchs": "1987", "offniki": "1989", "tambovskoe": "1990", "kavkazskoe": "1991"},
+    26: {"gov": "2097", "army": "2098", "hospital": "2099", "gtrk": "2100", "police": "2101", "sgb": "2102", "mchs": "2103", "offniki": "2105", "tambovskoe": "2106", "kavkazskoe": "2107"},
+    27: {"gov": "2285", "army": "2286", "hospital": "2287", "gtrk": "2288", "police": "2289", "sgb": "2290", "mchs": "2291", "offniki": "2293", "tambovskoe": "2294", "kavkazskoe": "2295"},
+    28: {"gov": "2657", "army": "2658", "hospital": "2659", "gtrk": "2660", "police": "2661", "sgb": "2662", "mchs": "2663", "offniki": "2665", "tambovskoe": "2666", "kavkazskoe": "2667"},
+    29: {"gov": "2719", "army": "2720", "hospital": "2721", "gtrk": "2722", "police": "2723", "sgb": "2724", "mchs": "2725", "offniki": "2727", "tambovskoe": "2728", "kavkazskoe": "2729"},
+    30: {"gov": "3196", "army": "3197", "hospital": "3198", "gtrk": "3199", "police": "3200", "sgb": "3201", "mchs": "3202", "offniki": "3204", "tambovskoe": "3205", "kavkazskoe": "3206"},
+    31: {"gov": "3229", "army": "3230", "hospital": "3231", "gtrk": "3232", "police": "3233", "sgb": "3234", "mchs": "3235", "offniki": "3237", "tambovskoe": "3238", "kavkazskoe": "3239"},
+    32: {"gov": "3264", "army": "3265", "hospital": "3266", "gtrk": "3267", "police": "3268", "sgb": "3269", "mchs": "3270", "offniki": "3272", "tambovskoe": "3273", "kavkazskoe": "3274"},
+    33: {"gov": "3293", "army": "3294", "hospital": "3295", "gtrk": "3296", "police": "3297", "sgb": "3298", "mchs": "3299", "offniki": "3301", "tambovskoe": "3302", "kavkazskoe": "3303"},
+    34: {"gov": "3376", "army": "3377", "hospital": "3378", "gtrk": "3379", "police": "3380", "sgb": "3381", "mchs": "3382", "offniki": "3384", "tambovskoe": "3385", "kavkazskoe": "3386"},
+}
+
 ORG_LABELS = dict(ORG_KEYS + ORG_ILLEGAL_KEYS)
 ORG_PATTERNS = {
     "police": re.compile(r"полиц|\bпд\b", re.I),
@@ -713,18 +750,19 @@ ORG_PATTERNS = {
 }
 
 
-def org_docs_by_key(key):
-    """Список статей организации внутри server1_orgs (по заголовку)."""
+def org_docs_by_key(key, server_n=1):
+    """Статьи организации по заголовку: для #1 — server1_orgs, для #N — serverN_orgs."""
     pat = ORG_PATTERNS.get(key)
     if not pat:
         return []
-    return [di for di in KB.by_cat.get("server1_orgs", [])
-            if pat.search(KB.docs[di]["title"])]
+    cat = "server1_orgs" if server_n == 1 else f"server{server_n}_orgs"
+    return [di for di in KB.by_cat.get(cat, []) if pat.search(KB.docs[di]["title"])]
 
 
-def org_general_docs():
-    """Статьи server1_orgs, не привязанные к конкретной организации."""
-    return [di for di in KB.by_cat.get("server1_orgs", [])
+def org_general_docs(server_n=1):
+    """Статьи организации-каталога сервера N, не привязанные к конкретной организации."""
+    cat = "server1_orgs" if server_n == 1 else f"server{server_n}_orgs"
+    return [di for di in KB.by_cat.get(cat, [])
             if not any(p.search(KB.docs[di]["title"]) for p in ORG_PATTERNS.values())]
 
 
@@ -735,21 +773,24 @@ def org_article_label(title):
     return clip(parts[1].strip() if len(parts) > 1 and parts[1].strip() else t, 58)
 
 
-def orgs_menu_keyboard():
+def orgs_menu_keyboard(server_n=1):
     kb = types.InlineKeyboardMarkup(row_width=2)
     for key, label in ORG_KEYS + ORG_ILLEGAL_KEYS:
-        n = len(org_docs_by_key(key))
-        kb.add(types.InlineKeyboardButton(f"{label} · {n}", callback_data=f"org:{key}"))
-    n_gen = len(org_general_docs())
-    kb.add(types.InlineKeyboardButton(f"📋 Общие документы · {n_gen}", callback_data="org:general"))
-    kb.add(types.InlineKeyboardButton("📃 Все статьи по порядку", callback_data="catp:server1_orgs:0"))
+        cnt = len(org_docs_by_key(key, server_n))
+        suffix = f" · {cnt}" if cnt else ""
+        kb.add(types.InlineKeyboardButton(f"{label}{suffix}", callback_data=f"org:{key}:{server_n}"))
+    n_gen = len(org_general_docs(server_n))
+    if n_gen:
+        kb.add(types.InlineKeyboardButton(f"📋 Прочее · {n_gen}", callback_data=f"org:general:{server_n}"))
+    if server_n != 1:
+        kb.add(types.InlineKeyboardButton("📋 Общие правила организаций", callback_data="orgs:1"))
     kb.add(types.InlineKeyboardButton("⬅️ К серверам", callback_data="servers"))
     kb.add(types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
     return kb
 
 
-def org_articles_keyboard(key, page=0):
-    docs = org_general_docs() if key == "general" else org_docs_by_key(key)
+def org_articles_keyboard(key, page=0, server_n=1):
+    docs = org_general_docs(server_n) if key == "general" else org_docs_by_key(key, server_n)
     pages = max(1, math.ceil(len(docs) / CAT_PAGE_SIZE))
     page = max(0, min(page, pages - 1))
     chunk = docs[page * CAT_PAGE_SIZE:(page + 1) * CAT_PAGE_SIZE]
@@ -760,13 +801,41 @@ def org_articles_keyboard(key, page=0):
     if pages > 1:
         nav = []
         if page > 0:
-            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"orgp:{key}:{page - 1}"))
+            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"orgp:{key}:{server_n}:{page - 1}"))
         nav.append(types.InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
         if page < pages - 1:
-            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgp:{key}:{page + 1}"))
+            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgp:{key}:{server_n}:{page + 1}"))
         kb.row(*nav)
-    kb.row(types.InlineKeyboardButton("⬅️ Организации", callback_data="orgs"),
+    if server_n != 1 and key != "general":
+        kb.add(types.InlineKeyboardButton("📋 Общие правила этой организации", callback_data=f"orgc:{key}:{server_n}"))
+    forum = ORG_FORUMS.get(server_n, {}).get(key)
+    if forum:
+        url = f"https://forum.matrp.ru/index.php?forums/{ORG_KEY2SLUG.get(key, 'policia')}.{forum}/"
+        kb.add(types.InlineKeyboardButton("💬 Форум организации", url=url))
+    kb.row(types.InlineKeyboardButton("⬅️ Организации", callback_data=f"orgs:{server_n}"),
            types.InlineKeyboardButton("🏠 Меню", callback_data="menu"))
+    return kb
+
+
+def org_common_keyboard(key, page=0, back_cb=None):
+    """Общие (серверу #1) статьи организации — правила едины для всех серверов."""
+    docs = org_docs_by_key(key, 1)
+    pages = max(1, math.ceil(len(docs) / CAT_PAGE_SIZE))
+    page = max(0, min(page, pages - 1))
+    chunk = docs[page * CAT_PAGE_SIZE:(page + 1) * CAT_PAGE_SIZE]
+    kb = types.InlineKeyboardMarkup(row_width=1)
+    for di in chunk:
+        kb.add(types.InlineKeyboardButton(org_article_label(KB.docs[di]["title"]),
+                                          callback_data=f"art:{di}"))
+    if pages > 1:
+        nav = []
+        if page > 0:
+            nav.append(types.InlineKeyboardButton("⏪ Назад", callback_data=f"orgc:{key}:{page - 1}"))
+        nav.append(types.InlineKeyboardButton(f"{page + 1}/{pages}", callback_data="noop"))
+        if page < pages - 1:
+            nav.append(types.InlineKeyboardButton("Вперёд ⏩", callback_data=f"orgc:{key}:{page + 1}"))
+        kb.row(*nav)
+    kb.add(types.InlineKeyboardButton("⬅️ Назад", callback_data=(back_cb or "orgs:1")))
     return kb
 
 
@@ -848,31 +917,59 @@ def on_callback(call):
             bot.edit_message_text(f"Раздел «{label}». Выбери тему (страница {int(page) + 1}):",
                                   call.message.chat.id, call.message.message_id,
                                   reply_markup=cat_keyboard(cat_key, int(page)))
-        elif data == "orgs":
-            bot.edit_message_text("🏢 Организации Сервера #1 — выбери организацию:",
+        elif data == "orgs" or data.startswith("orgs:"):
+            server_n = 1
+            if ":" in data:
+                try:
+                    server_n = max(1, min(34, int(data.split(":", 1)[1])))
+                except ValueError:
+                    server_n = 1
+            bot.edit_message_text(f"🏢 Организации Сервера #{server_n} — выбери организацию:",
                                   call.message.chat.id, call.message.message_id,
-                                  reply_markup=orgs_menu_keyboard())
+                                  reply_markup=orgs_menu_keyboard(server_n))
         elif data.startswith("org:"):
-            okey = data[4:]
-            odocs = org_general_docs() if okey == "general" else org_docs_by_key(okey)
-            label = ORG_LABELS.get(okey, "📋 Общие документы")
+            parts = data[4:].split(":")
+            okey = parts[0]
+            server_n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+            server_n = max(1, min(34, server_n))
+            odocs = org_general_docs(server_n) if okey == "general" else org_docs_by_key(okey, server_n)
+            label = ORG_LABELS.get(okey, "📋 Прочее")
             if not odocs:
-                bot.edit_message_text(f"{label}\n\nСтатей пока нет.",
-                                      call.message.chat.id, call.message.message_id,
-                                      reply_markup=orgs_menu_keyboard())
+                txt = f"{label} (Сервер #{server_n})"
+                if server_n != 1:
+                    txt += "\n\nСпецифичных статей для этого сервера пока нет — загляни в общие правила или на форум организации."
+                else:
+                    txt += "\n\nСтатей пока нет."
+                bot.edit_message_text(txt, call.message.chat.id, call.message.message_id,
+                                      reply_markup=org_articles_keyboard(okey, 0, server_n))
                 bot.answer_callback_query(call.id)
                 return
-            bot.edit_message_text(f"{label} (Сервер #1) — выбери тему:",
+            bot.edit_message_text(f"{label} (Сервер #{server_n}) — выбери тему:",
                                   call.message.chat.id, call.message.message_id,
-                                  reply_markup=org_articles_keyboard(okey, 0))
+                                  reply_markup=org_articles_keyboard(okey, 0, server_n))
             bot.answer_callback_query(call.id)
             return
         elif data.startswith("orgp:"):
-            _, okey, opage = data.split(":", 2)
-            label = ORG_LABELS.get(okey, "📋 Общие документы")
-            bot.edit_message_text(f"{label} (Сервер #1) — выбери тему (страница {int(opage) + 1}):",
+            parts = data[5:].split(":")
+            okey = parts[0]
+            server_n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+            opage = int(parts[2]) if len(parts) > 2 and parts[2].lstrip('-').isdigit() else int(parts[1]) if len(parts) > 1 and parts[1].lstrip('-').isdigit() else 0
+            server_n = max(1, min(34, server_n))
+            label = ORG_LABELS.get(okey, "📋 Прочее")
+            bot.edit_message_text(f"{label} (Сервер #{server_n}) — выбери тему (страница {max(0, opage) + 1}):",
                                   call.message.chat.id, call.message.message_id,
-                                  reply_markup=org_articles_keyboard(okey, int(opage)))
+                                  reply_markup=org_articles_keyboard(okey, max(0, opage), server_n))
+        elif data.startswith("orgc:"):
+            parts = data[5:].split(":")
+            okey = parts[0]
+            server_n = int(parts[1]) if len(parts) > 1 and parts[1].isdigit() else 1
+            opage = int(parts[2]) if len(parts) > 2 and parts[2].lstrip('-').isdigit() else int(parts[1]) if len(parts) > 1 and parts[1].lstrip('-').isdigit() else 0
+            server_n = max(1, min(34, server_n))
+            label = ORG_LABELS.get(okey, "📋 Прочее")
+            bot.edit_message_text(f"{label} — общие правила (актуальны для всех серверов):",
+                                  call.message.chat.id, call.message.message_id,
+                                  reply_markup=org_common_keyboard(okey, max(0, opage),
+                                                                   back_cb=f"org:{okey}:{server_n}"))
         elif data.startswith("cat:"):
             cat_key = data[4:]
             docs = KB.by_cat.get(cat_key, [])
