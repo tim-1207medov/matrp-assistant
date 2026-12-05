@@ -41,7 +41,6 @@ MAIN_CATEGORIES = [
     ("opg_rules", "🥊 Правила для ОПГ"),
     ("admin_rules", "👮 Правила для администрации"),
     ("complaints", "📩 Правила подачи жалоб"),
-    ("server1_orgs", "🏢 Организации (Сервер #1)"),
 ]
 EXTRA_CATEGORIES = [
     ("factions", "🎖 Фракции"),
