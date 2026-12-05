@@ -1975,6 +1975,8 @@ def _classify(label):
         return "auto", "РП биография"
     if "почему" in low:
         return "auto", "ПОЧЕМУ ИМЕННО Я"
+    if "улучшен" in low:
+        return "auto", None
     if "возраст" in low or re.search(r"\bсколько\b.*\bлет\b", low):
         return "auto", None
     if "имя" in low and "ник" not in low:
@@ -2172,6 +2174,28 @@ def gen_why(online, crmp, was_dep):
                                                crmp=crmp or "опыт игры", dep_part=dep_part)
 
 
+IMPROVE_POOL = [
+    "объявить набор личного состава: активные собеседования и вводные тренировки для новичков",
+    "составить график дежурств и патрулей, чтобы территория всегда была под присмотром",
+    "ввести систему поощрений: звания, благодарности и бонусы за активность в составе",
+    "проводить совместные учения с другими организациями города — обмен опытом и связями",
+    "обновить устав: короткие и понятные правила без лишней бюрократии",
+    "устраивать еженедельные тренинги по стрельбе и вождению для всего состава",
+    "закрепить ответственных за направлениями: набор, финансы, внутренний контроль",
+    "внедрить разборы РП-сценариев с обратной связью от старшего состава",
+    "проводить открытые мероприятия для граждан: дни открытых дверей, конкурсы, ярмарки",
+    "завести единый реестр докладов и отчётов, чтобы руководство всегда было в курсе",
+    "навести порядок в учёте имущества и техники: склады, выдача по запросу, отчётность",
+    "составить план развития на месяц: цели по активу состава и совместным операциям",
+]
+
+
+def gen_improvements(org):
+    """5 случайных улучшений для организации — каждое с новой строки."""
+    items = random.sample(IMPROVE_POOL, 5)
+    return "\n".join(f"{i}. {s[0].upper() + s[1:]}." for i, s in enumerate(items, 1))
+
+
 def tg_media_link(chat_id, message_id):
     """Публичная ссылка на сообщение с фото (для канала-архива)."""
     try:
@@ -2206,19 +2230,20 @@ def apply_start(chat_id, form=None):
     vals = {f["label"]: f["value"] for f in fields if f.get("value")}
     n_auto = sum(1 for f in fields if f["type"] == "auto" and not f.get("value"))
     APPLY_STATE[chat_id] = {"title": title, "fields": fields, "ask": ask,
-                            "step": 0, "vals": vals}
+                            "step": 0, "vals": vals, "org": None, "waiting": "org"}
     intro = (f"📝 Подстроился под форму «{title}».\n\n"
              f"Пунктов в заявке: {len(fields)}, из них заполнить осталось: {len(ask)}.\n")
     if truncated:
         intro += f"⚠️ В форме больше {FORM_LIMIT} пунктов — взял первые {FORM_LIMIT}.\n"
-    if n_auto:
-        intro += "Биографию, имя, возраст и «почему именно ты» (если есть в форме) придумаю сам.\n"
+    intro += ("Биографию, имя, возраст, «почему именно ты» и 5 улучшений для фракции "
+              "(если есть в форме) придумаю сам.\n")
     intro += "\nОтменить: /cancel"
     bot.send_message(chat_id, intro)
-    if not ask:
-        apply_finish(chat_id)
-    else:
-        apply_ask(chat_id)
+    bot.send_message(
+        chat_id,
+        "🏠 Подготовительный вопрос: для какой организации или фракции эта заявка?\n"
+        "Напиши название следующим сообщением (например, LSPD, Правительство, «Русская мафия»).\n\n"
+        "Отменить: /cancel")
 
 
 def apply_ask(chat_id):
@@ -2274,6 +2299,7 @@ def apply_finish(chat_id):
     crmp = find(["crmp", "крмп", "matreshka", "матрешк", "матрёшк"])
     was_dep = find(["опыт зам", "были ли", "заместител"])
 
+    org = (st.get("org") or "").strip()
     for f in fields:
         if f["type"] != "auto":
             continue
@@ -2286,12 +2312,21 @@ def apply_finish(chat_id):
             if not f.get("value"):
                 f["value"] = gen_why(online, crmp, was_dep)
             f["spoiler"] = f.get("spoiler") or "ПОЧЕМУ ИМЕННО Я"
+        elif "улучшен" in low:
+            if not f.get("value"):
+                f["value"] = gen_improvements(org)
+            f["spoiler"] = f.get("spoiler") or ("УЛУЧШЕНИЯ ДЛЯ " + org.upper() if org else "УЛУЧШЕНИЯ")
         elif "возраст" in low or re.search(r"\bсколько\b.*\bлет\b", low):
             if not f.get("value"):
                 f["value"] = str(age_from_level(level))
         elif "имя" in low and "ник" not in low:
             if not f.get("value"):
                 f["value"] = translit_name(nick)
+
+    if not any("улучшен" in f["label"].lower() for f in fields):
+        fields.append({"label": "💡 Улучшения для организации", "type": "auto",
+                       "spoiler": ("УЛУЧШЕНИЯ ДЛЯ " + org.upper()) if org else "УЛУЧШЕНИЯ",
+                       "value": gen_improvements(org)})
 
     photo_fids = []
     lines = ["📝 <b>" + _esc(title) + "</b>", ""]
@@ -2425,6 +2460,18 @@ def on_text(message):
             APPLY_STATE.pop(message.chat.id)
             bot.send_message(message.chat.id, "Заявка отменена. Начать заново: /apply",
                              reply_markup=main_menu_keyboard())
+            return
+        if st.get("waiting") == "org":
+            if q.startswith("/"):
+                bot.send_message(message.chat.id,
+                                 "Жду название организации — напиши текстом. Отмена: /cancel")
+                return
+            st["org"] = q.strip()[:60]
+            st["waiting"] = None
+            if not st["ask"]:
+                apply_finish(message.chat.id)
+            else:
+                apply_ask(message.chat.id)
             return
         if st.get("waiting") == "form":
             if q.startswith("/"):
