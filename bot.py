@@ -2391,7 +2391,7 @@ def upload_photo_url(file_id):
         data = r.content
     except Exception as e:
         print("photo download fail:", repr(e), flush=True)
-        return None
+        return None, f"скачивание фото: {type(e).__name__}"
     # Сначала свой хостинг: репозиторий GitHub (папка shots/),
     # ссылка через CDN jsdelivr — работает как обычная картинка.
     gh_token = os.environ.get("GH_TOKEN", "").strip()
@@ -2417,9 +2417,16 @@ def upload_photo_url(file_id):
                 }).encode("utf-8"))
             with urllib.request.urlopen(req, timeout=60) as resp:
                 json.loads(resp.read().decode())
-            return f"https://cdn.jsdelivr.net/gh/{gh_repo}@{gh_branch}/shots/{name}"
+            return f"https://cdn.jsdelivr.net/gh/{gh_repo}@{gh_branch}/shots/{name}", ""
         except Exception as e:
             print("github upload fail:", repr(e), flush=True)
+            err = f"github: {type(e).__name__}"
+            try:
+                err += " " + str(getattr(e, "code", "")) + " " + str(e.read()[:200])
+            except Exception:
+                pass
+    else:
+        err = "GH_TOKEN/GITHUB_REPOSITORY не заданы"
     hosts = [
         ("https://catbox.moe/user/api.php",
          {"reqtype": "fileupload"},
@@ -2436,17 +2443,17 @@ def upload_photo_url(file_id):
             if resp.ok:
                 txt = (resp.text or "").strip()
                 if txt.startswith("http"):
-                    return txt
+                    return txt, err
                 try:
                     j = resp.json()
                     link = (j.get("data") or {}).get("url") or j.get("directLink")
                     if link:
-                        return link
+                        return link, err
                 except Exception:
                     pass
         except Exception as e:
             print("upload host fail:", url, repr(e), flush=True)
-    return None
+    return None, (err or "все хостинги недоступны")
 
 
 def tg_media_link(chat_id, message_id):
@@ -2708,7 +2715,7 @@ def on_photo(message):
         bot.send_chat_action(message.chat.id, "typing")
     except Exception:
         pass
-    link = upload_photo_url(fid)
+    link, err = upload_photo_url(fid)
     if not link and APPS_CHANNEL_ID:
         link = apply_push_photo(APPS_CHANNEL_ID, fid, f["label"])
     if link:
@@ -2723,7 +2730,7 @@ def on_photo(message):
         bot.send_message(
             message.chat.id,
             "✅ Скриншот принят — он встанет в собранную заявку.\n"
-            "(Прямую ссылку сделать не удалось: хостинг картинок недоступен. "
+            f"(Прямую ссылку сделать не удалось: {err}. "
             "Если нужен именно линк — загрузи скрин вручную, например на postimages.org, "
             "и пришли мне ссылку.)")
     apply_advance(message.chat.id)
