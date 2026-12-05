@@ -3018,6 +3018,8 @@ def on_text(message):
     q_low = q.lower().strip(" !.,-")
     # активная заявка: любой текст — ответ на текущий вопрос (кроме отмены)
     st = APPLY_STATE.get(message.chat.id)
+    _log_async("text_recv", waiting=st.get("waiting") if st else None,
+               step=st.get("step") if st else None, head=q[:80])
     if st:
         if q.strip().lower() == "/cancel" or q_low == "отмена":
             APPLY_STATE.pop(message.chat.id)
@@ -3202,6 +3204,16 @@ def main():
             print("Перезапуск polling после ошибки:", repr(e), flush=True)
             _log_async("poll_error", err=repr(e)[:200])
             time.sleep(5)
+
+
+@bot.message_handler(content_types=[
+    "video", "video_note", "voice", "audio", "sticker", "animation", "location", "contact", "poll"])
+@_log_errors
+def on_other(message):
+    _log_async("unknown_type", ct=getattr(message, "content_type", "?"))
+    bot.send_message(message.chat.id,
+                     "Этот тип сообщений пока не поддерживаю 🙈 Скриншоты пришли как ФОТО "
+                     "(не файлом), а вопросы — просто текстом.")
 
 
 if __name__ == "__main__":
