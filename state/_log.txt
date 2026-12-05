@@ -7,3 +7,4 @@
 2026-12-05 19:24:04 state_saved {"step": null, "waiting": "form", "photos": 0}
 2026-12-05 19:24:06 cmd_apply {"chat": 7529888520}
 2026-12-05 19:24:15 state_saved {"step": 0, "waiting": "org", "photos": 0}
+2026-12-05 19:24:19 state_saved {"step": 0, "waiting": null, "photos": 0}
