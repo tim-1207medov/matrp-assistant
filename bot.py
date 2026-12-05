@@ -2235,23 +2235,26 @@ def apply_start(chat_id, form=None):
             "Отменить: /cancel")
         return
     title, fields, truncated = form
-    ask = [i for i, f in enumerate(fields) if f["type"] != "auto" and not f.get("value")]
-    vals = {f["label"]: f["value"] for f in fields if f.get("value")}
-    n_auto = sum(1 for f in fields if f["type"] == "auto" and not f.get("value"))
+    ask = [i for i, f in enumerate(fields) if f["type"] != "auto"]
+    vals = {}
     APPLY_STATE[chat_id] = {"title": title, "fields": fields, "ask": ask,
                             "step": 0, "vals": vals, "org": None, "waiting": "org"}
     intro = (f"📝 Подстроился под форму «{title}».\n\n"
-             f"Пунктов в заявке: {len(fields)}, из них заполнить осталось: {len(ask)}.\n")
+             f"Пунктов в заявке: {len(fields)}, вопросов задам: {len(ask)} — пройдёмся по каждому.\n")
     if truncated:
         intro += f"⚠️ В форме больше {FORM_LIMIT} пунктов — взял первые {FORM_LIMIT}.\n"
+    if any(f.get("value") for f in fields if f["type"] != "auto"):
+        intro += ("ℹ️ В присланном тексте уже были вписаны ответы — я всё равно переспрошу "
+                  "каждый пункт: в заявку должны попасть твои настоящие данные, а не примеры из шаблона.\n")
     intro += ("Биографию, имя, возраст, «почему именно ты» и запасные улучшения для фракции "
-              "(если есть в форме) придумаю сам.\n")
+              "придумаю сам — эти пункты не спрашиваю.\n")
     intro += "\nОтменить: /cancel"
     bot.send_message(chat_id, intro)
     bot.send_message(
         chat_id,
         "🏠 Подготовительный вопрос: для какой организации или фракции эта заявка?\n"
-        "Напиши название следующим сообщением (например, LSPD, Правительство, «Русская мафия»).\n\n"
+        "Напиши название следующим сообщением — например: Полиция, Правительство, "
+        "Армия, Городская больница, СГБ, МЧС, ГТРК «Темп» или ОПГ «Тамбовское».\n\n"
         "Отменить: /cancel")
 
 
@@ -2314,23 +2317,18 @@ def apply_finish(chat_id):
             continue
         low = f["label"].lower()
         if "биограф" in low:
-            if not f.get("value"):
-                f["value"] = gen_bio(translit_name(nick), age_from_level(level), level)
+            f["value"] = gen_bio(translit_name(nick), age_from_level(level), level)
             f["spoiler"] = f.get("spoiler") or "РП биография"
         elif "почему" in low:
-            if not f.get("value"):
-                f["value"] = gen_why(online, crmp, was_dep)
+            f["value"] = gen_why(online, crmp, was_dep)
             f["spoiler"] = f.get("spoiler") or "ПОЧЕМУ ИМЕННО Я"
         elif "улучшен" in low:
-            if not f.get("value"):
-                f["value"] = gen_improvements(org)
+            f["value"] = gen_improvements(org)
             f["spoiler"] = f.get("spoiler") or ("УЛУЧШЕНИЯ ДЛЯ " + org.upper() if org else "УЛУЧШЕНИЯ")
         elif "возраст" in low or re.search(r"\bсколько\b.*\bлет\b", low):
-            if not f.get("value"):
-                f["value"] = str(age_from_level(level))
+            f["value"] = str(age_from_level(level))
         elif "имя" in low and "ник" not in low:
-            if not f.get("value"):
-                f["value"] = translit_name(nick)
+            f["value"] = translit_name(nick)
 
     if not any("улучшен" in f["label"].lower() for f in fields):
         fields.append({"label": "💡 Улучшения для организации", "type": "auto",
