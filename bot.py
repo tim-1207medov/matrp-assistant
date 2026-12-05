@@ -2033,6 +2033,94 @@ import threading
 PHOTO_LOCK = threading.Lock()  # фото обрабатываются по одному: альбом из 2 скринов не путается
 
 
+# --- черновик заявки сохраняется в репозиторий (state/), чтобы перезапуск не стирал прогресс ---
+def _gh_cfg():
+    return (os.environ.get("GH_TOKEN", "").strip(),
+            os.environ.get("GITHUB_REPOSITORY", "").strip())
+
+def save_state_async(chat_id):
+    st = APPLY_STATE.get(chat_id)
+    if not st:
+        return
+    def _run():
+        try:
+            import base64
+            tok, repo = _gh_cfg()
+            if not (tok and repo):
+                return
+            branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+            body = json.dumps(st, ensure_ascii=False, default=str).encode("utf-8")
+            req = urllib.request.Request(
+                f"https://api.github.com/repos/{repo}/contents/state/{chat_id}.json",
+                method="PUT",
+                headers={"Authorization": f"Bearer {tok}",
+                         "Accept": "application/vnd.github+json",
+                         "User-Agent": "matrp-assistant"},
+                data=json.dumps({
+                    "message": "Черновик заявки",
+                    "content": base64.b64encode(body).decode(),
+                    "branch": branch,
+                }).encode("utf-8"))
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                resp.read(1024)
+        except Exception as e:
+            print("state save fail:", repr(e), flush=True)
+    threading.Thread(target=_run, daemon=True).start()
+
+def delete_state_async(chat_id):
+    def _run():
+        try:
+            import base64 as _b
+            tok, repo = _gh_cfg()
+            if not (tok and repo):
+                return
+            branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+            url = f"https://api.github.com/repos/{repo}/contents/state/{chat_id}.json"
+            r = urllib.request.urlopen(urllib.request.Request(url, headers={
+                "Authorization": f"Bearer {tok}", "User-Agent": "matrp-assistant"}), timeout=20)
+            meta = json.loads(r.read(65536).decode())
+            sha = meta.get("sha")
+            if not sha:
+                return
+            req = urllib.request.Request(url, method="DELETE",
+                headers={"Authorization": f"Bearer {tok}",
+                         "Accept": "application/vnd.github+json",
+                         "User-Agent": "matrp-assistant"},
+                data=json.dumps({"message": "Заявка завершена — черновик удалён",
+                                 "sha": sha, "branch": branch}).encode("utf-8"))
+            with urllib.request.urlopen(req, timeout=45) as resp:
+                resp.read(1024)
+        except Exception as e:
+            print("state delete fail:", repr(e), flush=True)
+    threading.Thread(target=_run, daemon=True).start()
+
+def load_states():
+    try:
+        tok, repo = _gh_cfg()
+        if not (tok and repo):
+            return
+        branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+        r = urllib.request.urlopen(urllib.request.Request(
+            f"https://api.github.com/repos/{repo}/contents/state?ref={branch}",
+            headers={"Authorization": f"Bearer {tok}", "User-Agent": "matrp-assistant"}), timeout=20)
+        for item in json.loads(r.read(262144).decode()):
+            name = item.get("name", "")
+            if not name.endswith(".json"):
+                continue
+            chat_id = name[:-5]
+            if not chat_id.isdigit():
+                continue
+            try:
+                rr = urllib.request.urlopen(item.get("download_url") or
+                    f"https://raw.githubusercontent.com/{repo}/{branch}/state/{name}", timeout=20)
+                APPLY_STATE[int(chat_id)] = json.loads(rr.read(262144).decode())
+                print("восстановил черновик заявки чата", chat_id, flush=True)
+            except Exception as e:
+                print("state restore fail:", name, repr(e), flush=True)
+    except Exception as e:
+        print("state load fail:", repr(e), flush=True)
+
+
 def _esc(s):
     return (s or "").replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
 
@@ -2387,8 +2475,13 @@ def upload_photo_url(file_id):
     Возвращает прямую ссылку (напр. https://.../фото.jpg) или None."""
     try:
         import requests
-        info = bot.get_file(file_id)
-        r = requests.get(f"https://api.telegram.org/file/bot{TOKEN}/{info.file_path}", timeout=60)
+        r = requests.get(f"https://api.telegram.org/bot{TOKEN}/getFile",
+                         params={"file_id": file_id}, timeout=20)
+        r.raise_for_status()
+        fp = (r.json().get("result") or {}).get("file_path") or ""
+        if not fp:
+            return None, "getFile: пустой путь к файлу"
+        r = requests.get(f"https://api.telegram.org/file/bot{TOKEN}/{fp}", timeout=60)
         r.raise_for_status()
         data = r.content
     except Exception as e:
@@ -2484,6 +2577,7 @@ def tg_media_link(chat_id, message_id):
 def apply_start(chat_id, form=None):
     if form is None:
         APPLY_STATE[chat_id] = {"waiting": "form"}
+        save_state_async(chat_id)
         bot.send_message(
             chat_id,
             "📝 Прими форму заявки: зайди в тему нужного поста/должности на форуме, "
@@ -2501,6 +2595,7 @@ def apply_start(chat_id, form=None):
     vals = {}
     APPLY_STATE[chat_id] = {"title": title, "fields": fields, "ask": ask,
                             "step": 0, "vals": vals, "org": None, "waiting": "org"}
+    save_state_async(chat_id)
     intro = (f"📝 Подстроился под форму «{title}».\n\n"
              f"Пунктов в заявке: {len(fields)}, вопросов задам: {len(ask)} — пройдёмся по каждому.\n")
     if truncated:
@@ -2545,6 +2640,7 @@ def apply_advance(chat_id):
         apply_finish(chat_id)
     else:
         apply_ask(chat_id)
+        save_state_async(chat_id)
 
 
 def apply_push_photo(channel_id, file_id, label):
@@ -2558,6 +2654,7 @@ def apply_push_photo(channel_id, file_id, label):
 
 def apply_finish(chat_id):
     st = APPLY_STATE.pop(chat_id)
+    delete_state_async(chat_id)
     fields, vals, title = st["fields"], st["vals"], st["title"]
 
     def find(kw_list):
@@ -2678,6 +2775,7 @@ def cmd_apply(message):
 def cmd_cancel(message):
     if message.chat.id in APPLY_STATE:
         APPLY_STATE.pop(message.chat.id)
+        delete_state_async(message.chat.id)
         bot.send_message(message.chat.id, "Заявка отменена. Начать заново: /apply",
                          reply_markup=main_menu_keyboard())
     else:
@@ -2708,17 +2806,40 @@ def on_document(message):
 
 
 @bot.message_handler(content_types=["photo"])
+def _safe_typing(chat_id):
+    try:
+        bot.send_chat_action(chat_id, "typing")
+    except Exception:
+        pass
+
+UPLOAD_CAP = 120  # максимум секунд на всю цепочку загрузки одного скрина
+
+def _upload_capped(fid):
+    """Загрузка с жёстким пределом времени: даже если какой-то сетевой вызов зависнет,
+    обработчик не встанет — по истечении лимита вернём отказ и продолжим работу."""
+    res = {}
+    def _run():
+        try:
+            res["r"] = upload_photo_url(fid)
+        except Exception as e:
+            res["r"] = (None, f"внутренняя ошибка: {type(e).__name__}")
+    th = threading.Thread(target=_run, daemon=True)
+    th.start()
+    th.join(UPLOAD_CAP)
+    if th.is_alive():
+        print("upload watchdog: превышено", UPLOAD_CAP, "сек", flush=True)
+        return None, f"загрузка заняла больше {UPLOAD_CAP}с"
+    r = res.get("r")
+    return r if isinstance(r, tuple) else (None, "неизвестная ошибка")
+
 def _accept_photo(chat_id, f, fid, extra=False):
     """Приём скриншота: загрузка, ссылка, готовый код. extra=True — добавка к уже отвеченному пункту."""
     st = APPLY_STATE[chat_id]
     label = f["label"]
     st.setdefault("photo_links", {}).setdefault(label, [])
     st.setdefault("photo_fids", []).append((fid, label))
-    try:
-        bot.send_chat_action(chat_id, "typing")
-    except Exception:
-        pass
-    link, err = upload_photo_url(fid)
+    threading.Thread(target=lambda: (_safe_typing(chat_id)), daemon=True).start()
+    link, err = _upload_capped(fid)
     if not link and APPS_CHANNEL_ID:
         link = apply_push_photo(APPS_CHANNEL_ID, fid, label)
     word = f.get("photo_word") or _photo_word(label)
@@ -2770,6 +2891,7 @@ def on_photo(message):
                 f = next((x for x in st["fields"] if x["label"] == st["last_mg_field"]), None)
             if f is not None and f["type"] == "photo":
                 _accept_photo(message.chat.id, f, fid, extra=True)
+                save_state_async(message.chat.id)
                 return
         # 2) ответ на текущий фото-вопрос
         f = st["fields"][st["ask"][st["step"]]]
@@ -2799,6 +2921,7 @@ def on_text(message):
     if st:
         if q.strip().lower() == "/cancel" or q_low == "отмена":
             APPLY_STATE.pop(message.chat.id)
+            delete_state_async(message.chat.id)
             bot.send_message(message.chat.id, "Заявка отменена. Начать заново: /apply",
                              reply_markup=main_menu_keyboard())
             return
@@ -2813,6 +2936,7 @@ def on_text(message):
                 apply_finish(message.chat.id)
             else:
                 apply_ask(message.chat.id)
+                save_state_async(chat_id)
             return
         if st.get("waiting") == "form":
             if q.startswith("/"):
@@ -2957,6 +3081,7 @@ def main():
         print("Создай файл bot_token.txt рядом с bot.py и вставь в него токен из @BotFather.")
         raise SystemExit(1)
     print(f"Матрешка Ассистент запущена. Статей в базе: {len(KB.docs)}", flush=True)
+    load_states()
     try:
         bot.set_my_commands([
             types.BotCommand("start", "Меню и разделы правил"),
