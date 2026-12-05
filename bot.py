@@ -2038,6 +2038,72 @@ def _gh_cfg():
     return (os.environ.get("GH_TOKEN", "").strip(),
             os.environ.get("GITHUB_REPOSITORY", "").strip())
 
+
+def _log_async(event, **fields):
+    """Диагностика: пишем событие в state/_log.txt (в фоне, бот не ждёт)."""
+    def _run():
+        try:
+            import base64
+            tok, repo = _gh_cfg()
+            if not (tok and repo):
+                return
+            branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+            path = "state/_log.txt"
+            api = "https://api.github.com/repos/" + repo + "/contents/"
+            for _ in range(4):
+                try:
+                    meta = None
+                    try:
+                        r = urllib.request.urlopen(urllib.request.Request(
+                            api + path + "?ref=" + branch,
+                            headers={"Authorization": "Bearer " + tok,
+                                     "User-Agent": "matrp-assistant"}), timeout=20)
+                        meta = json.loads(r.read(65536).decode())
+                    except Exception as e:
+                        if getattr(e, "code", None) != 404:
+                            raise
+                    existing = ""
+                    if meta and meta.get("content"):
+                        existing = base64.b64decode(meta["content"]).decode("utf-8", "replace")
+                    line = (time.strftime("%Y-%m-%d %H:%M:%S") + " " + event +
+                            (" " + json.dumps(fields, ensure_ascii=False) if fields else "") + "\n")
+                    content = (existing + line)[-4000:]
+                    data = {"message": "diag log", "branch": branch,
+                            "content": base64.b64encode(content.encode("utf-8")).decode()}
+                    if meta and meta.get("sha"):
+                        data["sha"] = meta["sha"]
+                    urllib.request.urlopen(urllib.request.Request(
+                        api + path, method="PUT",
+                        headers={"Authorization": "Bearer " + tok,
+                                 "User-Agent": "matrp-assistant"},
+                        data=json.dumps(data).encode("utf-8")), timeout=45).read(256)
+                    return
+                except Exception:
+                    time.sleep(2)
+        except Exception:
+            pass
+    threading.Thread(target=_run, daemon=True).start()
+
+
+def _log_errors(fn):
+    """Обёртка: если обработчик упал — пишем трассировку в журнал и отвечаем пользователю."""
+    def wrapper(message, *a, **k):
+        try:
+            return fn(message, *a, **k)
+        except Exception:
+            import traceback
+            try:
+                _log_async("handler_error", fn=fn.__name__,
+                           err=traceback.format_exc()[-1200:])
+            except Exception:
+                pass
+            try:
+                bot.send_message(message.chat.id,
+                                 "⚠️ Произошла внутренняя ошибка при обработке — я записал её в журнал и продолжаю работать.")
+            except Exception:
+                pass
+    return wrapper
+
 def save_state_async(chat_id):
     st = APPLY_STATE.get(chat_id)
     if not st:
@@ -2115,6 +2181,7 @@ def load_states():
                     f"https://raw.githubusercontent.com/{repo}/{branch}/state/{name}", timeout=20)
                 APPLY_STATE[int(chat_id)] = json.loads(rr.read(262144).decode())
                 print("восстановил черновик заявки чата", chat_id, flush=True)
+                _log_async("draft_restored", chat=chat_id)
             except Exception as e:
                 print("state restore fail:", name, repr(e), flush=True)
     except Exception as e:
@@ -2763,7 +2830,9 @@ def apply_finish(chat_id):
 
 
 @bot.message_handler(commands=["apply"])
+@_log_errors
 def cmd_apply(message):
+    _log_async("cmd_apply", chat=message.chat.id)
     st = APPLY_STATE.get(message.chat.id)
     if st and st.get("waiting") != "form":
         bot.send_message(message.chat.id, "Заявка уже заполняется — отвечай на текущий вопрос. Начать заново: /cancel")
@@ -2772,7 +2841,9 @@ def cmd_apply(message):
 
 
 @bot.message_handler(commands=["cancel"])
+@_log_errors
 def cmd_cancel(message):
+    _log_async("cmd_cancel", chat=message.chat.id)
     if message.chat.id in APPLY_STATE:
         APPLY_STATE.pop(message.chat.id)
         delete_state_async(message.chat.id)
@@ -2783,6 +2854,7 @@ def cmd_cancel(message):
 
 
 @bot.message_handler(commands=["id"])
+@_log_errors
 def cmd_id(message):
     if message.chat.type in ("group", "supergroup", "channel"):
         bot.reply_to(message, f"ID этого чата: <code>{message.chat.id}</code>", parse_mode="HTML")
@@ -2793,6 +2865,7 @@ def cmd_id(message):
 
 
 @bot.message_handler(content_types=["document"])
+@_log_errors
 def on_document(message):
     st = APPLY_STATE.get(message.chat.id)
     if st and st.get("waiting") != "form":
@@ -2805,7 +2878,6 @@ def on_document(message):
     bot.send_message(message.chat.id, "Файлы пока не поддерживаю 📄 Напиши вопрос текстом или /start.")
 
 
-@bot.message_handler(content_types=["photo"])
 def _safe_typing(chat_id):
     try:
         bot.send_chat_action(chat_id, "typing")
@@ -2833,44 +2905,56 @@ def _upload_capped(fid):
     return r if isinstance(r, tuple) else (None, "неизвестная ошибка")
 
 def _accept_photo(chat_id, f, fid, extra=False):
-    """Приём скриншота: загрузка, ссылка, готовый код. extra=True — добавка к уже отвеченному пункту."""
+    """Приём скриншота: мгновенное подтверждение, ссылка придёт фоном.
+    extra=True — добавка к уже отвеченному пункту."""
     st = APPLY_STATE[chat_id]
     label = f["label"]
-    st.setdefault("photo_links", {}).setdefault(label, [])
-    st.setdefault("photo_fids", []).append((fid, label))
-    threading.Thread(target=lambda: (_safe_typing(chat_id)), daemon=True).start()
-    link, err = _upload_capped(fid)
-    if not link and APPS_CHANNEL_ID:
-        link = apply_push_photo(APPS_CHANNEL_ID, fid, label)
     word = f.get("photo_word") or _photo_word(label)
-    if link:
-        st["photo_links"][label].append(link)
-        st["vals"][label] = link
-        n = len(st["photo_links"][label])
-        suffix = f" {n}" if n > 1 else ""
-        if extra:
-            bot.send_message(
-                chat_id,
-                f"✅ Добавил ещё один скрин к «{word}».\n\n🔗 Ссылка:\n{link}\n\n"
-                f"Код:\n<a href=\"{link}\">{word}{suffix}</a>")
-        else:
-            bot.send_message(
-                chat_id,
-                f"✅ Скриншот принят.\n\n🔗 Ссылка:\n{link}\n\n"
-                f"Готовый код для формы (попадёт в заявку автоматически):\n"
-                f'<a href="{link}">{word}{suffix}</a>')
-    else:
-        st["photo_links"][label].append(None)
-        st["vals"][label] = fid
-        who = "Дополнительный скрин к «" + word + "» принят — встанет приложением." if extra \
-            else "✅ Скриншот принят — он встанет в собранную заявку."
-        bot.send_message(
-            chat_id,
-            who + "\n(Прямую ссылку сделать не удалось: " + str(err) + ". "
-            "Если нужен именно линк — загрузи скрин вручную, например на postimages.org, "
-            "и пришли мне ссылку.)")
+    with PHOTO_LOCK:
+        st.setdefault("photo_links", {}).setdefault(label, [])
+        st.setdefault("photo_fids", []).append((fid, label))
+        st["vals"][label] = fid  # фото уже в заявке; ссылка догонит фоном
+    _log_async("photo_recv", word=word, extra=extra, fid=str(fid)[:12])
+    bot.send_message(
+        chat_id,
+        ("📸 Дополнительный скрин к «" + word + "» принят." if extra
+         else "📸 Скриншот принят!") +
+        "\nЗагружаю прямую ссылку — пришлю следующим сообщением (обычно меньше минуты).")
+    def _bg():
+        try:
+            link, err = _upload_capped(fid)
+            _log_async("upload_done", ok=bool(link), err=str(err)[:200])
+            with PHOTO_LOCK:
+                st_now = APPLY_STATE.get(chat_id)
+                if st_now is not st:
+                    return  # заявку отменили или начали заново — сохранять некуда
+                if link:
+                    st["photo_links"][label].append(link)
+                    st["vals"][label] = link
+                else:
+                    st["photo_links"][label].append(None)
+            n = len([l for l in st["photo_links"][label] if l])
+            suffix = f" {n}" if n > 1 else ""
+            if link:
+                bot.send_message(
+                    chat_id,
+                    f"✅ Ссылка на скрин готова:\n{link}\n\n"
+                    f"Код:\n<a href=\"{link}\">{word}{suffix}</a>")
+            else:
+                bot.send_message(
+                    chat_id,
+                    "⚠️ Прямую ссылку сделать не удалось: " + str(err) + ". "
+                    "Если нужен именно линк — загрузи скрин вручную, например на postimages.org, "
+                    "и пришли мне ссылку. Фото всё равно уже стоит в заявке.")
+            save_state_async(chat_id)
+        except Exception:
+            import traceback
+            _log_async("photo_bg_error", err=traceback.format_exc()[-800:])
+    threading.Thread(target=_bg, daemon=True).start()
 
 
+@bot.message_handler(content_types=["photo"])
+@_log_errors
 def on_photo(message):
     st = APPLY_STATE.get(message.chat.id)
     if not st:
@@ -2910,6 +2994,7 @@ def on_photo(message):
 
 
 @bot.message_handler(content_types=["text"])
+@_log_errors
 def on_text(message):
     q = (message.text or "").strip()
     if not q:
@@ -3081,6 +3166,7 @@ def main():
         print("Создай файл bot_token.txt рядом с bot.py и вставь в него токен из @BotFather.")
         raise SystemExit(1)
     print(f"Матрешка Ассистент запущена. Статей в базе: {len(KB.docs)}", flush=True)
+    _log_async("bot_start", articles=len(KB.docs))
     load_states()
     try:
         bot.set_my_commands([
@@ -3099,6 +3185,7 @@ def main():
             bot.infinity_polling(timeout=25)
         except Exception as e:
             print("Перезапуск polling после ошибки:", repr(e), flush=True)
+            _log_async("poll_error", err=repr(e)[:200])
             time.sleep(5)
 
 
