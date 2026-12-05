@@ -182,6 +182,13 @@ SYNONYMS.update({
     "игре": "игре игра игровые игров",
     "термин": "термин терминология глоссарий словарь",
     "глоссарий": "термин терминология",
+    "руководитель": "руководитель руководство начальство директор",
+    "руководству": "руководитель руководство начальство",
+    "руководительницу": "руководитель руководство начальство",
+    "начальник": "начальник руководство начальство",
+    "начальство": "начальник руководство начальство",
+    "подразделение": "подразделение отделение отряд",
+    "подразделений": "подразделение отделение отряд",
 })
 
 STOPWORDS = {
@@ -348,12 +355,24 @@ def tokenize(text):
     return tokens
 
 
+SYN_STEM = {}
+for _k, _v in SYNONYMS.items():
+    _sk = stem(_k)
+    if _sk and _sk not in SYN_STEM:
+        SYN_STEM[_sk] = _v
+
+
 def query_tokens(raw):
     raw = " " + raw.lower().replace("ё", "е") + " "
     expanded = raw
     for slang, full in SYNONYMS.items():
         if re.search(r"[^а-яa-z]" + slang + r"[^а-яa-z]", raw):
             expanded += " " + full
+    # формы слов («руководителю» -> основа «руководител») — расшифровку добавляем и по основе
+    for w in re.findall(r"[a-zа-я]+", raw):
+        s = stem(w)
+        if s in SYN_STEM:
+            expanded += " " + SYN_STEM[s]
     return tokenize(expanded)
 
 
@@ -429,7 +448,8 @@ class KnowledgeBase:
             })
         return out
 
-    def search(self, query, top_k=5, org_titles=None, srv_prefer=None, srv_strict=False):
+    def search(self, query, top_k=5, org_titles=None, srv_prefer=None, srv_strict=False,
+               punish_orgs=False):
         qt = query_tokens(query)
         if not qt:
             return []
@@ -437,6 +457,7 @@ class KnowledgeBase:
         is_def = bool(DEFINITION_RE.search(query)) or (
             len(uniq) == 1 and (len(uniq[0]) <= 3 or uniq[0] in ABBR_TOKENS))
         orig_tokens = set(tokenize(query))
+        ql_norm = normalize(query)
         scored = []
         for c in self.chunks:
             # если в вопросе упомянута организация — берём только её статьи
@@ -474,12 +495,33 @@ class KnowledgeBase:
             # «система повышения …» — приоритет самим статьям о повышении
             if "систем" in uniq and "повыше" in uniq and re.search(r"повышен", c["title"], re.I):
                 score *= 3.0
+            # у части организаций «система повышения» названа иначе — «Критерии для
+            # присвоения очередного специального звания» (СГБ) — тоже поднимаем
+            elif "повыше" in uniq and re.search(r"критери\w*\s+для\s+присвоени|присвоени\w*\s+\w+\s+звания", c["title"], re.I):
+                score += 6.0
+            # вопрос про повышение в конкретной организации: чанки, где о повышении
+            # ни слова, — мимо (например, «Тен-коды» выигрывал за счёт слова «система»)
+            if "повыше" in uniq and org_titles:
+                if re.search(r"повышен|присвоени|зван", c["title"] + "\n" + c["text"][:2500], re.I):
+                    score *= 2.0
+                else:
+                    score *= 0.4
             # фраза целиком — бонус
             if normalize(query)[:60] in normalize(c["text"]):
                 score *= 1.5
             # вопрос о наказании — разделы механики игры не в тему
             if PUNISH_INTENT_RE.search(query) and c["category"] in MECHANIC_CATS:
                 score *= 0.35
+            # «что будет за X» без упомянутой организации: статьи организаций и их
+            # уставы не отвечают на общие вопросы о наказаниях — сильно занижаем
+            if punish_orgs and re.match(r"(?:server\d+_orgs|org_guides|unofficial_orgs|factions)$", c["category"]):
+                score *= 0.35
+            # «кто руководитель …» — статьи с «Руководство» в названии вне конкуренции
+            if re.search("руководител|руководств", ql_norm) and re.search("руководств", c["title"], re.I):
+                score += 6.0
+                score *= 1.8
+            if "подразделен" in ql_norm and re.search("подразделен", c["title"], re.I):
+                score *= 1.8
             # название статьи целиком покрывает смысл запроса («Бизнесы», «Таксист»)
             if title_tokens and len(title_tokens) >= 1 and \
                     sum(1 for t in title_tokens if token_in(t, set(uniq))) / len(title_tokens) >= 0.8:
@@ -517,7 +559,9 @@ class KnowledgeBase:
                 if _sm and int(_sm.group(1)) != srv_prefer:
                     if srv_strict:
                         continue
-                    score *= 0.15
+                    # в орг-фильтре (#1 по умолчанию) чужие серверы ещё слабее:
+                    # бусты заголовков «Система повышения» иначе перебивают #1
+                    score *= 0.15 if org_titles is None else 0.06
             if os.environ.get("KB_DEBUG"):
                 print(f"  DBG {score:7.2f} | {c['title'][:38]:40s} | own={w_own:.1f} syn={w_syn:.1f} "
                       f"cov={cover:.2f} to={title_overlap:.2f} first={first_tok} len={len(c['text'])}")
@@ -1170,7 +1214,11 @@ ROUTES = [
     (re.compile(r"вступ.{0,20}опг|опг.{0,20}вступ|вступ.{0,20}банд|вступ.{0,20}гетто|вступ.{0,20}нелегаль"), "вступление в опг"),
     (re.compile(r"вступ.{0,20}(полиц|фрак|армия|больниц|правительств|сгб|мчс|гтрк)"), "вступление во фракцию"),
     (re.compile(r"жалоб.*лидер|лидер.*жалоб"), "жалобы на лидеров"),
-    (re.compile(r"обжаловать|обжалование|снять наказание|как вернуть"), "обжалования наказаний"),
+    (re.compile(r"лидерку|лидерск\w*\s+акк|пост\s+лидер|стать\s+лидером|взять\s+лидер|получить\s+лидер|место\s+лидер"), "как стать лидером"),
+    # у СГБ «система повышения» называется «Критерии для присвоения очередного
+    # специального звания» — ведём туда напрямую, иначе выигрывают «Тен-коды»
+    (re.compile(r"(?:сгб|усгб).{0,40}повышен|повышен.{0,30}(?:сгб|усгб)|повыситься\s+(?:в|у)\s+(?:сгб|усгб)"), "критерии для присвоения очередного специального звания"),
+    (re.compile(r"обжаловать|обжалование|оспорить|оспарива|снять наказание|как вернуть"), "обжалования наказаний"),
     (re.compile(r"правила?\s+сервер\w*"), "общие правила серверов"),
     (re.compile(r"\bглоссарий\b|\bсправочник\b"), "терминах"),
     (re.compile(r"\bкоап\b|кодекс\s+об\s+административн|административн"), "полиция — коап"),
@@ -1201,9 +1249,10 @@ ORG_DOCS = [
     (re.compile(r"тамбов\w*", re.I), "Тамбовское"),
     (re.compile(r"арм\w*|воинск", re.I), "Армия"),
     (re.compile(r"мчс|спасател|пожарн|тушени|тушит|пожаров", re.I), "МЧС"),
+    (re.compile(r"сгб|усгб|безопасност", re.I), "СГБ"),
     (re.compile(r"полиц|\bпд\b", re.I), "Полиция"),
     (re.compile(r"больниц|медиц|медик|врач|фельдшер|парамедик|интерн", re.I), "Больница"),
-    (re.compile(r"гтрк|журнал|телевиден|корреспондент|радиостанц|\bтемп\b", re.I), "ГТРК"),
+    (re.compile(r"гтрк|телевиден|корреспондент|журналист|радиостанц|\bтемп\b", re.I), "ГТРК"),
     (re.compile(r"правительств|мэри|мэр[аеуи]|\bмэр\b|губернатор", re.I), "Правительство"),
     (re.compile(r"нелегаль|опг|банд|гетто|вор\s+в\s+законе|масть|пацан|шнырь|фраер|барыга|братк", re.I), "нелегальных структур"),
 ]
@@ -1385,10 +1434,14 @@ def nav_answer(q):
     ql = q.replace(ZWSP, "")
     if not NAV_Q_RE.search(ql):
         return None
-    doc = next((d for d in KB.docs
-                if re.search(r"система навигации", d["title"], re.I)), None) \
-        or next((d for d in KB.docs
-                 if re.search(r"мини-карта|GPS", d["title"], re.I)), None)
+    cands = [d for d in KB.docs if re.search(r"мини-карта|GPS", d["title"], re.I)]
+    cands += [d for d in KB.docs
+              if re.search(r"система навигации", d["title"], re.I) and d not in cands]
+    # приоритет — статья, в которой есть секции «[9] Работы для новичков» и т.п.
+    doc = next((d for d in cands
+                if any(re.match(r"^\s*\[\d+\]", ln) for ln in d["text"].split("\n"))), None)
+    if not doc and cands:
+        doc = cands[0]
     if not doc:
         return None
     lines = doc["text"].split("\n")
@@ -1848,6 +1901,8 @@ def answer_for(q):
         if _pref is not None:
             _kw["srv_prefer"] = _pref
             _kw["srv_strict"] = bool(srv_num)
+        if org is None:
+            _kw["punish_orgs"] = True
         results = KB.search(q_eff, **_kw)
         if results:
             break
@@ -1885,6 +1940,43 @@ def answer_for(q):
     qa = qa_section(q)
     if qa:
         return qa, menu_btn()
+    # «кто руководитель …» — прямой выбор статьи о руководстве организации:
+    # обычный поиск часто выигрывает попутная статья (рации, устав и т. п.)
+    if org and re.search(r"руководител|руководств|начальник|возглавл", q.lower()):
+        # org — это название организации из ORG_DOCS («СГБ», «МЧС», …)
+        label = org
+        lead = []
+        for d in KB.docs:
+            if not re.search("руководств|руководя", d["title"], re.I):
+                continue
+            # название организации в заголовке или в начале текста
+            # (по основе: «Правительств…», «Полиций…» и т. п.)
+            lbl = label.lower()
+            lbl = lbl if len(lbl) <= 5 else lbl[:-1]
+            if lbl in d["title"].lower() or lbl in d["text"][:400].lower():
+                lead.append(d)
+
+        def _srv_of(dd):
+            mm = re.match(r"server(\d+)_orgs", dd["category"])
+            return int(mm.group(1)) if mm else None
+
+        lead.sort(key=lambda d: (0 if _srv_of(d) == srv_prefer else 1,
+                                 _srv_of(d) if _srv_of(d) is not None else 99))
+        if lead:
+            d0 = lead[0]
+            sdoc = _srv_of(d0)
+            note = ""
+            if sdoc != srv_prefer:
+                note = (f"\n\n⚠️ Списка руководства {label} для сервера #{srv_prefer} в базе нет — "
+                        f"показываю состав сервера #{sdoc}. На каждом сервере руководство своё; "
+                        f"актуальный состав лучше смотреть в теме организации на форуме.")
+            body = re.sub(r"\[([^\[\]\s]{1,30})\]", r"\1", d0["text"])
+            body = re.sub(r"\s+([.,;:!?])", r"\1", body)
+            body = re.sub(r"  +", " ", body)
+            return (f"🔹 {d0['category_title']} — {d0['title']}"
+                    f"{note}\n\n{trim(body, 1200)}\n\nИсточник: {d0['url']}",
+                    menu_btn())
+
     rmatch = re.search(r"\bс\s+([а-яё]+)\s+на\s+([а-яё]+)", q, re.I)
     rank_block_txt = None
     if org and rmatch:
@@ -1898,7 +1990,8 @@ def answer_for(q):
                  f"Источник: {c['url']}"]
     else:
         snippet = render_chunk_lines(c, limit=450, skip_intro=True) \
-            if org else relevant_extract(c["text"], query_tokens(q_eff), limit=450)
+            if org else relevant_extract(c["text"], query_tokens(q_eff), limit=450,
+                                         boost=rank_boost_tokens(q_eff) or None)
         snippet = snippet or trim(c["text"], 450)
         lines = [f"🔹 {c['category_title']} — {c['title']}",
                  snippet,
