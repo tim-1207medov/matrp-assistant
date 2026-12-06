@@ -2030,7 +2030,7 @@ APPS_CHANNEL_ID = os.environ.get("APPS_CHANNEL_ID", "").strip()
 UPLOAD_TIMEOUT = int(os.environ.get("UPLOAD_TIMEOUT", "60"))
 APPLY_STATE = {}  # chat_id -> состояние мастера заявок
 import threading
-PHOTO_LOCK = threading.Lock()  # фото обрабатываются по одному: альбом из 2 скринов не путается
+PHOTO_LOCK = threading.RLock()  # фото по одному; RLock — потому что on_photo держит замок и вызывает _accept_photo, который берёт его же (без RLock — дедлок и «бот встал»)
 
 
 # --- черновик заявки сохраняется в репозиторий (state/), чтобы перезапуск не стирал прогресс ---
