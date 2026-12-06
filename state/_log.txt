@@ -30,3 +30,4 @@
 2026-12-06 19:19:47 text_recv {"waiting": null, "step": 2, "head": "Какие есть опг"}
 2026-12-06 19:19:57 cmd_cancel {"chat": 7529888520}
 2026-12-06 19:19:59 text_recv {"waiting": null, "step": null, "head": "Какие есть опг"}
+2026-12-06 19:20:33 text_recv {"waiting": null, "step": null, "head": "как доехать до шахты"}
