@@ -20,3 +20,4 @@
 2026-12-06 12:12:17 draft_restored {"chat": "7529888520"}
 2026-12-06 17:45:25 bot_start {"articles": 1316}
 2026-12-06 17:45:29 draft_restored {"chat": "7529888520"}
+2026-12-06 19:05:09 text_recv {"waiting": null, "step": 2, "head": "Какие есть опг"}
