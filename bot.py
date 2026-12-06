@@ -2039,47 +2039,51 @@ def _gh_cfg():
             os.environ.get("GITHUB_REPOSITORY", "").strip())
 
 
+_LOG_WRITE_LOCK = threading.Lock()  # журналы пишет один поток за раз: без этого гонка теряла записи
+
+
 def _log_async(event, **fields):
     """Диагностика: пишем событие в state/_log.txt (в фоне, бот не ждёт)."""
     def _run():
         try:
             import base64
-            tok, repo = _gh_cfg()
-            if not (tok and repo):
-                return
-            branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
-            path = "state/_log.txt"
-            api = "https://api.github.com/repos/" + repo + "/contents/"
-            for _ in range(4):
-                try:
-                    meta = None
-                    try:
-                        r = urllib.request.urlopen(urllib.request.Request(
-                            api + path + "?ref=" + branch,
-                            headers={"Authorization": "Bearer " + tok,
-                                     "User-Agent": "matrp-assistant"}), timeout=20)
-                        meta = json.loads(r.read(65536).decode())
-                    except Exception as e:
-                        if getattr(e, "code", None) != 404:
-                            raise
-                    existing = ""
-                    if meta and meta.get("content"):
-                        existing = base64.b64decode(meta["content"]).decode("utf-8", "replace")
-                    line = (time.strftime("%Y-%m-%d %H:%M:%S") + " " + event +
-                            (" " + json.dumps(fields, ensure_ascii=False) if fields else "") + "\n")
-                    content = (existing + line)[-4000:]
-                    data = {"message": "diag log", "branch": branch,
-                            "content": base64.b64encode(content.encode("utf-8")).decode()}
-                    if meta and meta.get("sha"):
-                        data["sha"] = meta["sha"]
-                    urllib.request.urlopen(urllib.request.Request(
-                        api + path, method="PUT",
-                        headers={"Authorization": "Bearer " + tok,
-                                 "User-Agent": "matrp-assistant"},
-                        data=json.dumps(data).encode("utf-8")), timeout=45).read(256)
+            with _LOG_WRITE_LOCK:
+                tok, repo = _gh_cfg()
+                if not (tok and repo):
                     return
-                except Exception:
-                    time.sleep(2)
+                branch = os.environ.get("GITHUB_REF_NAME", "main").strip() or "main"
+                path = "state/_log.txt"
+                api = "https://api.github.com/repos/" + repo + "/contents/"
+                for _ in range(4):
+                    try:
+                        meta = None
+                        try:
+                            r = urllib.request.urlopen(urllib.request.Request(
+                                api + path + "?ref=" + branch,
+                                headers={"Authorization": "Bearer " + tok,
+                                         "User-Agent": "matrp-assistant"}), timeout=20)
+                            meta = json.loads(r.read(65536).decode())
+                        except Exception as e:
+                            if getattr(e, "code", None) != 404:
+                                raise
+                        existing = ""
+                        if meta and meta.get("content"):
+                            existing = base64.b64decode(meta["content"]).decode("utf-8", "replace")
+                        line = (time.strftime("%Y-%m-%d %H:%M:%S") + " " + event +
+                                (" " + json.dumps(fields, ensure_ascii=False) if fields else "") + "\n")
+                        content = (existing + line)[-4000:]
+                        data = {"message": "diag log", "branch": branch,
+                                "content": base64.b64encode(content.encode("utf-8")).decode()}
+                        if meta and meta.get("sha"):
+                            data["sha"] = meta["sha"]
+                        urllib.request.urlopen(urllib.request.Request(
+                            api + path, method="PUT",
+                            headers={"Authorization": "Bearer " + tok,
+                                     "User-Agent": "matrp-assistant"},
+                            data=json.dumps(data).encode("utf-8")), timeout=45).read(256)
+                        return
+                    except Exception:
+                        time.sleep(2)
         except Exception:
             pass
     threading.Thread(target=_run, daemon=True).start()
