@@ -22,6 +22,11 @@ import urllib.parse
 import telebot
 from telebot import types
 
+try:
+    import monitor
+except Exception:  # модуль отсутствует — бот работает без слётов
+    monitor = None
+
 # ---------------- НАСТРОЙКИ ----------------
 
 TOKEN = os.environ.get("TOKEN", "").strip()
@@ -698,6 +703,8 @@ def main_menu_keyboard():
     kb.add(types.InlineKeyboardButton("📝 Подать заявку", callback_data="apply"))
     kb.add(types.InlineKeyboardButton("🌐 Серверы (#1–#34)", callback_data="servers"))
     kb.add(types.InlineKeyboardButton("❓ Как задать вопрос", callback_data="howto"))
+    if monitor:
+        kb.add(types.InlineKeyboardButton("🏠 Слёты недвижимости", callback_data="slet_menu"))
     return kb
 
 
@@ -969,6 +976,9 @@ def cmd_ping(message):
 def on_callback(call):
     data = call.data
     try:
+        if data.startswith("slet_") and monitor:
+            monitor.on_callback(bot, call)
+            return
         if data == "menu":
             bot.edit_message_text(WELCOME, call.message.chat.id, call.message.message_id,
                                   reply_markup=main_menu_keyboard())
@@ -3189,6 +3199,9 @@ def main():
     print(f"Матрешка Ассистент запущена. Статей в базе: {len(KB.docs)}", flush=True)
     _log_async("bot_start", articles=len(KB.docs))
     load_states()
+    if monitor:
+        monitor.load_all()
+        monitor.start_monitor_thread(bot)
     try:
         bot.set_my_commands([
             types.BotCommand("start", "Меню и разделы правил"),
