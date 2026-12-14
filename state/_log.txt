@@ -1,4 +1,4 @@
-ine 2092, in wrapper\n    return fn(message, *a, **k)\n  File \"/home/runner/work/matrp-assistant/matrp-assistant/bot.py\", line 3024, in on_text\n    save_state_async(chat_id)\n                     ^^^^^^^\nNameError: name 'chat_id' is not defined\n"}
+**k)\n  File \"/home/runner/work/matrp-assistant/matrp-assistant/bot.py\", line 3024, in on_text\n    save_state_async(chat_id)\n                     ^^^^^^^\nNameError: name 'chat_id' is not defined\n"}
 2026-12-05 19:21:16 bot_start {"articles": 1316}
 2026-12-05 19:21:20 draft_restored {"chat": "7529888520"}
 2026-12-05 19:24:04 state_saved {"step": null, "waiting": "form", "photos": 0}
@@ -65,3 +65,4 @@ ine 2092, in wrapper\n    return fn(message, *a, **k)\n  File \"/home/runner/wor
 2026-12-14 01:53:57 bot_start {"articles": 1316}
 2026-12-14 07:27:14 bot_start {"articles": 1316}
 2026-12-14 13:00:30 bot_start {"articles": 1316}
+2026-12-14 18:33:42 bot_start {"articles": 1316}
