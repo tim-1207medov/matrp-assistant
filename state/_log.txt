@@ -1,5 +1,4 @@
-ned\n"}
-2026-12-05 19:21:16 bot_start {"articles": 1316}
+: 1316}
 2026-12-05 19:21:20 draft_restored {"chat": "7529888520"}
 2026-12-05 19:24:04 state_saved {"step": null, "waiting": "form", "photos": 0}
 2026-12-05 19:24:06 cmd_apply {"chat": 7529888520}
@@ -70,3 +69,4 @@ ned\n"}
 2026-12-15 05:40:11 bot_start {"articles": 1316}
 2026-12-15 11:13:28 bot_start {"articles": 1316}
 2026-12-15 16:46:42 bot_start {"articles": 1316}
+2026-12-15 22:19:57 bot_start {"articles": 1316}
