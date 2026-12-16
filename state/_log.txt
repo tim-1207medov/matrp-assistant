@@ -1,5 +1,4 @@
-": "7529888520"}
-2026-12-05 19:24:04 state_saved {"step": null, "waiting": "form", "photos": 0}
+{"step": null, "waiting": "form", "photos": 0}
 2026-12-05 19:24:06 cmd_apply {"chat": 7529888520}
 2026-12-05 19:24:15 state_saved {"step": 0, "waiting": "org", "photos": 0}
 2026-12-05 19:24:19 state_saved {"step": 0, "waiting": null, "photos": 0}
@@ -70,3 +69,4 @@
 2026-12-15 16:46:42 bot_start {"articles": 1316}
 2026-12-15 22:19:57 bot_start {"articles": 1316}
 2026-12-16 03:53:09 bot_start {"articles": 1316}
+2026-12-16 09:26:28 bot_start {"articles": 1316}
