@@ -1,5 +1,4 @@
-ing": "org", "photos": 0}
-2026-12-05 19:24:19 state_saved {"step": 0, "waiting": null, "photos": 0}
+te_saved {"step": 0, "waiting": null, "photos": 0}
 2026-12-05 19:24:31 state_saved {"step": 1, "waiting": null, "photos": 0}
 2026-12-05 19:24:37 state_saved {"step": 2, "waiting": null, "photos": 0}
 2026-12-05 19:32:38 bot_start {"articles": 1316}
@@ -71,3 +70,4 @@ ing": "org", "photos": 0}
 2026-12-16 14:59:42 bot_start {"articles": 1316}
 2026-12-16 20:32:56 bot_start {"articles": 1316}
 2026-12-17 02:06:12 bot_start {"articles": 1316}
+2026-12-17 07:39:28 bot_start {"articles": 1316}
