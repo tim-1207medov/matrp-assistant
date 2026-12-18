@@ -1,5 +1,4 @@
-iting": null, "photos": 0}
-2026-12-05 19:24:37 state_saved {"step": 2, "waiting": null, "photos": 0}
+ate_saved {"step": 2, "waiting": null, "photos": 0}
 2026-12-05 19:32:38 bot_start {"articles": 1316}
 2026-12-05 19:32:42 draft_restored {"chat": "7529888520"}
 2026-12-06 01:05:50 bot_start {"articles": 1316}
@@ -72,3 +71,4 @@ iting": null, "photos": 0}
 2026-12-17 07:39:28 bot_start {"articles": 1316}
 2026-12-17 13:12:42 bot_start {"articles": 1316}
 2026-12-17 18:45:54 bot_start {"articles": 1316}
+2026-12-18 00:19:20 bot_start {"articles": 1316}
