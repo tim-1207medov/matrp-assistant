@@ -1,5 +1,4 @@
- bot_start {"articles": 1316}
-2026-12-06 12:12:17 draft_restored {"chat": "7529888520"}
+ draft_restored {"chat": "7529888520"}
 2026-12-06 17:45:25 bot_start {"articles": 1316}
 2026-12-06 17:45:29 draft_restored {"chat": "7529888520"}
 2026-12-06 19:05:09 text_recv {"waiting": null, "step": 2, "head": "Какие есть опг"}
@@ -73,3 +72,4 @@
 2026-12-19 09:39:10 bot_start {"articles": 1316}
 2026-12-19 15:12:28 bot_start {"articles": 1316}
 2026-12-19 20:37:21 bot_start {"articles": 1316}
+2026-12-20 02:10:52 bot_start {"articles": 1316}
