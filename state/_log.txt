@@ -1,4 +1,4 @@
-06 19:21:55 text_recv {"waiting": null, "step": null, "head": "правила лидеров 2,2"}
+ull, "head": "правила лидеров 2,2"}
 2026-12-06 19:22:37 text_recv {"waiting": null, "step": null, "head": "правила лидеров 2,2"}
 2026-12-07 00:49:52 bot_start {"articles": 1316}
 2026-12-07 06:23:05 bot_start {"articles": 1316}
@@ -78,3 +78,4 @@
 2026-12-24 03:31:56 bot_start {"articles": 1316}
 2026-12-24 09:05:15 bot_start {"articles": 1316}
 2026-12-24 14:38:32 bot_start {"articles": 1316}
+2026-12-24 20:11:50 bot_start {"articles": 1316}
